@@ -1,0 +1,109 @@
+<?php
+
+namespace Ingenius\Influencers\Tests\Feature;
+
+use Ingenius\Influencers\Models\Influencer;
+use Ingenius\Influencers\Tests\Support\TestUser;
+use Ingenius\Influencers\Tests\TestCase;
+
+/** REQ-002 · CONTRATOS §1 (admin) */
+class InfluencerApiTest extends TestCase
+{
+    private function actingWith(array $permissions): static
+    {
+        $user = new TestUser(['id' => 1, 'name' => 'Admin', 'email' => 'a@a.test']);
+        $user->permissions = $permissions;
+
+        return $this->actingAs($user, 'sanctum');
+    }
+
+    private function allPermissions(): array
+    {
+        return ['influencers.view', 'influencers.create', 'influencers.edit', 'influencers.delete'];
+    }
+
+    public function test_crud_forbidden_without_permission(): void
+    {
+        $influencer = Influencer::create(['name' => 'Ana', 'alias' => 'ana', 'status' => 'active']);
+        $this->actingWith([]);
+
+        $this->getJson('/api/influencers')->assertStatus(403);
+        $this->postJson('/api/influencers', ['name' => 'B', 'alias' => 'b'])->assertStatus(403);
+        $this->getJson("/api/influencers/{$influencer->id}")->assertStatus(403);
+        $this->putJson("/api/influencers/{$influencer->id}", ['name' => 'X'])->assertStatus(403);
+        $this->deleteJson("/api/influencers/{$influencer->id}")->assertStatus(403);
+        $this->postJson("/api/influencers/{$influencer->id}/codes", ['campaign_id' => 1, 'code' => 'ANANAV'])->assertStatus(403);
+    }
+
+    public function test_create_influencer_with_campaign_suggests_code_without_saving(): void
+    {
+        $campaign = $this->makeCampaign(['name' => 'Navidad']);
+        $this->actingWith($this->allPermissions());
+
+        $this->postJson('/api/influencers', ['name' => 'Ana', 'alias' => 'ana', 'campaign_id' => $campaign->id])
+            ->assertStatus(201)
+            ->assertJsonPath('data.alias', 'ana')
+            ->assertJsonPath('suggested_code', 'ANANAV');
+
+        $this->assertDatabaseCount('influencer_codes', 0);
+    }
+
+    public function test_store_code_422_when_invalid(): void
+    {
+        $campaign = $this->makeCampaign();
+        $this->insertProduct('Gorra', 'GOR1');
+        $influencer = Influencer::create(['name' => 'Ana', 'alias' => 'ana', 'status' => 'active']);
+        $this->actingWith($this->allPermissions());
+
+        $this->postJson("/api/influencers/{$influencer->id}/codes", ['campaign_id' => $campaign->id, 'code' => 'AB'])
+            ->assertStatus(422)->assertJsonValidationErrors('code');
+        $this->postJson("/api/influencers/{$influencer->id}/codes", ['campaign_id' => $campaign->id, 'code' => 'gorra'])
+            ->assertStatus(422)->assertJsonValidationErrors('code');
+    }
+
+    public function test_store_code_201_and_one_code_per_campaign(): void
+    {
+        $campaign = $this->makeCampaign(['name' => 'Navidad']);
+        $influencer = Influencer::create(['name' => 'Ana', 'alias' => 'ana', 'status' => 'active']);
+        $this->actingWith($this->allPermissions());
+
+        $this->postJson("/api/influencers/{$influencer->id}/codes", ['campaign_id' => $campaign->id, 'code' => 'ananav'])
+            ->assertStatus(201)
+            ->assertJsonPath('data.code', 'ANANAV')
+            ->assertJsonPath('data.campaign.id', $campaign->id)
+            ->assertJsonPath('data.campaign.status', 'active');
+
+        $this->postJson("/api/influencers/{$influencer->id}/codes", ['campaign_id' => $campaign->id, 'code' => 'ANAV2'])
+            ->assertStatus(422)->assertJsonValidationErrors('campaign_id');
+    }
+
+    public function test_update_code_revalidates_and_suggest_endpoint(): void
+    {
+        $campaign = $this->makeCampaign(['name' => 'Navidad']);
+        $influencer = Influencer::create(['name' => 'Ana', 'alias' => 'ana', 'status' => 'active']);
+        $code = $influencer->codes()->create(['campaign_id' => $campaign->id, 'code' => 'ANANAV']);
+        $this->actingWith($this->allPermissions());
+
+        $this->putJson("/api/influencers/{$influencer->id}/codes/{$code->id}", ['code' => 'x!'])->assertStatus(422);
+        $this->putJson("/api/influencers/{$influencer->id}/codes/{$code->id}", ['code' => 'ANANAV'])->assertStatus(200);
+        $this->putJson("/api/influencers/{$influencer->id}/codes/{$code->id}", ['code' => 'ana26'])
+            ->assertStatus(200)->assertJsonPath('data.code', 'ANA26');
+
+        $this->getJson("/api/influencers/codes/suggest?alias=ana&campaign_id={$campaign->id}")
+            ->assertStatus(200)->assertJsonPath('data.code', 'ANANAV');
+    }
+
+    public function test_destroy_influencer_is_soft_delete_and_campaign_status(): void
+    {
+        $paused = $this->makeCampaign(['is_active' => false]);
+        $influencer = Influencer::create(['name' => 'Ana', 'alias' => 'ana', 'status' => 'active']);
+        $influencer->codes()->create(['campaign_id' => $paused->id, 'code' => 'ANAP1']);
+        $this->actingWith($this->allPermissions());
+
+        $this->getJson("/api/influencers/{$influencer->id}")
+            ->assertStatus(200)->assertJsonPath('data.codes.0.campaign.status', 'paused');
+
+        $this->deleteJson("/api/influencers/{$influencer->id}")->assertStatus(200);
+        $this->assertSoftDeleted('influencers', ['id' => $influencer->id]);
+    }
+}

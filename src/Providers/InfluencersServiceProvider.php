@@ -2,9 +2,14 @@
 
 namespace Ingenius\Influencers\Providers;
 
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\ServiceProvider;
+use Ingenius\Core\Services\FeatureManager;
 use Ingenius\Core\Traits\RegistersConfigurations;
 use Ingenius\Core\Traits\RegistersMigrations;
+use Ingenius\Influencers\Features\ManageInfluencersFeature;
+use Ingenius\Influencers\Models\Influencer;
+use Ingenius\Influencers\Policies\InfluencerPolicy;
 
 class InfluencersServiceProvider extends ServiceProvider
 {
@@ -25,6 +30,11 @@ class InfluencersServiceProvider extends ServiceProvider
 
         // Register the permission service provider
         $this->app->register(PermissionServiceProvider::class);
+
+        // Register features
+        $this->app->afterResolving(FeatureManager::class, function (FeatureManager $manager) {
+            $manager->register(new ManageInfluencersFeature());
+        });
     }
 
     /**
@@ -43,6 +53,8 @@ class InfluencersServiceProvider extends ServiceProvider
         if (is_dir($tenantMigrationsPath)) {
             $this->registerTenantMigrations($tenantMigrationsPath, 'influencers');
         }
+
+        Gate::policy(Influencer::class, InfluencerPolicy::class);
 
         // Load views
         $this->loadViewsFrom(__DIR__.'/../../resources/views', 'influencers');

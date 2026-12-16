@@ -1,6 +1,8 @@
 <?php
 
 use Illuminate\Support\Facades\Route;
+use Ingenius\Influencers\Http\Controllers\InfluencerCodeController;
+use Ingenius\Influencers\Http\Controllers\InfluencerController;
 
 /*
 |--------------------------------------------------------------------------
@@ -15,5 +17,18 @@ use Illuminate\Support\Facades\Route;
 
 Route::middleware(['api', 'tenant.user'])
     ->prefix('api')->group(function () {
-        //
+        Route::prefix('influencers')
+            ->middleware('tenant.has.feature:manage-influencers')
+            ->group(function () {
+                // Declared before the resource so "codes" is not taken as an {influencer} id.
+                Route::get('codes/suggest', [InfluencerCodeController::class, 'suggest']);
+
+                Route::post('{influencer}/codes', [InfluencerCodeController::class, 'store']);
+                Route::put('{influencer}/codes/{code}', [InfluencerCodeController::class, 'update']);
+                Route::patch('{influencer}/codes/{code}', [InfluencerCodeController::class, 'update']);
+                Route::delete('{influencer}/codes/{code}', [InfluencerCodeController::class, 'destroy']);
+            });
+
+        Route::apiResource('influencers', InfluencerController::class)
+            ->middleware('tenant.has.feature:manage-influencers');
     });
