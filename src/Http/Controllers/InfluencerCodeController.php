@@ -10,12 +10,15 @@ use Illuminate\Validation\ValidationException;
 use Ingenius\Auth\Helpers\AuthHelper;
 use Ingenius\Core\Http\Controllers\Controller;
 use Ingenius\Discounts\Models\DiscountCampaign;
+use Ingenius\Core\Models\NotificationConfiguration;
+use Ingenius\Influencers\Events\InfluencerCodeAssignedEvent;
 use Ingenius\Influencers\Http\Requests\InfluencerCodeRequest;
 use Ingenius\Influencers\Http\Requests\SuggestCodeRequest;
 use Ingenius\Influencers\Http\Resources\InfluencerCodeResource;
 use Ingenius\Influencers\Models\Influencer;
 use Ingenius\Influencers\Models\InfluencerCode;
 use Ingenius\Influencers\Models\InfluencerOrderAttribution;
+use Ingenius\Influencers\Services\CampaignStatusResolver;
 use Ingenius\Influencers\Services\CodeGenerator;
 
 class InfluencerCodeController extends Controller
@@ -92,5 +95,58 @@ class InfluencerCodeController extends Controller
             message: __('influencers::messages.code_suggested'),
             data: ['code' => $generator->suggest($request->validated('alias'), $campaign)],
         );
+    }
+
+    /**
+     * Manual invoice selector (REQ-009, CONTRATOS §1): codes that can be used now
+     * (code and influencer active, campaign status active).
+     */
+    public function actives(CampaignStatusResolver $statuses): JsonResponse
+    {
+        $this->authorizeForUser(AuthHelper::getUser(), 'viewAny', Influencer::class);
+
+        $codes = InfluencerCode::query()
+            ->with(['influencer:id,alias', 'campaign'])
+            ->where('status', 'active')
+            ->whereHas('influencer', fn ($q) => $q->where('status', Influencer::STATUS_ACTIVE))
+            ->orderBy('code')
+            ->get()
+            ->filter(fn (InfluencerCode $code) => $code->campaign && $statuses->status($code->campaign) === CampaignStatusResolver::ACTIVE)
+            ->map(fn (InfluencerCode $code) => [
+                'id' => $code->id,
+                'code' => $code->code,
+                'influencer_alias' => $code->influencer->alias,
+                'campaign_name' => $code->campaign->name,
+            ])
+            ->values();
+
+        return Response::api(message: __('influencers::messages.active_codes_fetched'), data: $codes);
+    }
+
+    /**
+     * REQ-010: emails the code to its influencer (event influencer.code_assigned). core only
+     * sends with an enabled configuration (NotificationDispatcherService:48-53), so without
+     * one this answers 409 instead of failing silently.
+     */
+    public function send(InfluencerCode $code): JsonResponse
+    {
+        $this->authorizeForUser(AuthHelper::getUser(), 'sendCode', Influencer::class);
+
+        $enabled = NotificationConfiguration::query()
+            ->where('event_key', InfluencerCodeAssignedEvent::KEY)
+            ->where('is_enabled', true)
+            ->exists();
+
+        if (! $enabled) {
+            return Response::api(message: __('influencers::messages.send.notifications_disabled'), code: 409);
+        }
+
+        if (empty($code->influencer?->email)) {
+            throw ValidationException::withMessages(['email' => __('influencers::messages.send.no_email')]);
+        }
+
+        event(new InfluencerCodeAssignedEvent($code));
+
+        return Response::api(message: __('influencers::messages.code_sent'));
     }
 }

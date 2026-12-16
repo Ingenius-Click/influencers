@@ -308,6 +308,54 @@ class CartOrderFlowTest extends TestCase
         $this->assertArrayHasKey('influencer_code_id', $extension->getValidationRules($manual));
     }
 
+    /**
+     * REQ-009: manual invoice with influencer_code_id → attribution is_manual=true, the price
+     * override is kept (product_price_overrides rules) and the order shows in the report (REQ-007).
+     */
+    public function test_manual_invoice_with_code_is_attributed_and_reported(): void
+    {
+        $user = new TestUser(['id' => 1, 'name' => 'Admin', 'email' => 'a@a.test']);
+        $user->permissions = [\Ingenius\Orders\Constants\InvoicePermissions::INVOICE_CREATE_MANUAL, 'influencers.report.view'];
+        $this->actingAs($user, 'sanctum');
+
+        $this->postJson('/api/invoices/manual', [
+            'customer_name' => 'Eva', 'customer_email' => 'eva@example.com', 'payment_date' => now()->toDateString(),
+            'products' => [['productible_id' => $this->target, 'quantity' => 3]],
+            'product_price_overrides' => [$this->target => 5000],
+            'influencer_code_id' => $this->code->id,
+        ])->assertOk();
+
+        $order = Order::query()->firstOrFail();
+        $this->assertSame(15000, (int) $order->total_amount);
+
+        $attribution = InfluencerOrderAttribution::query()->where('order_id', $order->id)->firstOrFail();
+        $this->assertTrue($attribution->is_manual);
+        $this->assertSame($this->code->id, (int) $attribution->influencer_code_id);
+        $this->assertSame(3, (int) $attribution->units);
+        $this->assertSame(0, (int) $attribution->discount_total_cents);
+
+        $this->getJson('/api/influencers/report?from=' . now()->subDay()->toDateString() . '&to=' . now()->toDateString())
+            ->assertOk()
+            ->assertJsonPath('data.0.sales_orders', 1)
+            ->assertJsonPath('data.0.sales_units', 3)
+            ->assertJsonPath('data.0.sales_amount_cents', 15000);
+    }
+
+    /** REQ-009: a manual invoice without influencer_code_id is not attributed (no header/cart fallback). */
+    public function test_manual_invoice_without_code_is_not_attributed(): void
+    {
+        $user = new TestUser(['id' => 1, 'name' => 'Admin', 'email' => 'a@a.test']);
+        $user->permissions = [\Ingenius\Orders\Constants\InvoicePermissions::INVOICE_CREATE_MANUAL];
+        $this->actingAs($user, 'sanctum');
+
+        $this->postJson('/api/invoices/manual', [
+            'customer_name' => 'Eva', 'customer_email' => 'eva@example.com', 'payment_date' => now()->toDateString(),
+            'products' => [['productible_id' => $this->target, 'quantity' => 1]],
+        ], ['X-Influencer-Code' => 'ANANAV'])->assertOk();
+
+        $this->assertSame(0, InfluencerOrderAttribution::query()->count());
+    }
+
     /** A failing order transaction leaves no attribution behind. */
     public function test_failed_transaction_leaves_no_attribution(): void
     {

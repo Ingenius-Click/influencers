@@ -28,4 +28,18 @@ return [
     'code_deleted' => 'Code deleted',
     'code_resolved' => 'Code resolved',
     'code_suggested' => 'Code suggested',
+    'report_fetched' => 'Report fetched',
+    'active_codes_fetched' => 'Active codes fetched',
+    'code_sent' => 'Code sent to the influencer',
+    'send' => [
+        'notifications_disabled' => 'The code email is disabled: enable the "Influencer code assigned" notification (influencer.code_assigned) in the notification settings.',
+        'no_email' => 'The influencer has no email.',
+    ],
+    'email' => [
+        'code_assigned_label' => 'Influencer code assigned',
+        'code_assigned_description' => 'Sent to the influencer with their code and campaign',
+        'greeting' => 'Hello :name,',
+        'intro' => 'This is your code for the :campaign campaign:',
+        'valid_until' => 'Valid until :date.',
+    ],
 ];

@@ -28,4 +28,18 @@ return [
     'code_deleted' => 'Código eliminado',
     'code_resolved' => 'Código resuelto',
     'code_suggested' => 'Código sugerido',
+    'report_fetched' => 'Reporte obtenido',
+    'active_codes_fetched' => 'Códigos activos obtenidos',
+    'code_sent' => 'Código enviado al influencer',
+    'send' => [
+        'notifications_disabled' => 'El email del código está desactivado: activa la notificación «Código de influencer asignado» (influencer.code_assigned) en la configuración de notificaciones.',
+        'no_email' => 'El influencer no tiene email.',
+    ],
+    'email' => [
+        'code_assigned_label' => 'Código de influencer asignado',
+        'code_assigned_description' => 'Se envía al influencer con su código y la campaña',
+        'greeting' => 'Hola :name,',
+        'intro' => 'Este es tu código para la campaña :campaign:',
+        'valid_until' => 'Válido hasta el :date.',
+    ],
 ];

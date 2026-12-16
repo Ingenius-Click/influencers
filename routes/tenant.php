@@ -3,6 +3,7 @@
 use Illuminate\Support\Facades\Route;
 use Ingenius\Influencers\Http\Controllers\InfluencerCodeController;
 use Ingenius\Influencers\Http\Controllers\InfluencerController;
+use Ingenius\Influencers\Http\Controllers\InfluencerReportController;
 use Ingenius\Influencers\Http\Controllers\ShopInfluencerCodeController;
 
 /*
@@ -18,11 +19,21 @@ use Ingenius\Influencers\Http\Controllers\ShopInfluencerCodeController;
 
 Route::middleware(['api', 'tenant.user'])
     ->prefix('api')->group(function () {
+        // Report (REQ-007), declared before the resource so "report" is not taken as an {influencer} id.
+        Route::prefix('influencers')
+            ->middleware('tenant.has.feature:influencer-report')
+            ->group(function () {
+                Route::get('report', [InfluencerReportController::class, 'index']);
+                Route::get('report/export', [InfluencerReportController::class, 'export']);
+            });
+
         Route::prefix('influencers')
             ->middleware('tenant.has.feature:manage-influencers')
             ->group(function () {
                 // Declared before the resource so "codes" is not taken as an {influencer} id.
                 Route::get('codes/suggest', [InfluencerCodeController::class, 'suggest']);
+                Route::get('codes/actives', [InfluencerCodeController::class, 'actives']);
+                Route::post('codes/{code}/send', [InfluencerCodeController::class, 'send']);
 
                 Route::post('{influencer}/codes', [InfluencerCodeController::class, 'store']);
                 Route::put('{influencer}/codes/{code}', [InfluencerCodeController::class, 'update']);

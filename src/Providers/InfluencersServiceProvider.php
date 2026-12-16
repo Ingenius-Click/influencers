@@ -4,7 +4,13 @@ namespace Ingenius\Influencers\Providers;
 
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\ServiceProvider;
+use Ingenius\Core\Services\EventRegistryService;
 use Ingenius\Core\Services\FeatureManager;
+use Ingenius\Core\Support\TenantInitializationManager;
+use Ingenius\Influencers\Console\Commands\EnableInfluencerNotificationsCommand;
+use Ingenius\Influencers\Events\InfluencerCodeAssignedEvent;
+use Ingenius\Influencers\Initializers\InfluencersTenantInitializer;
+use Ingenius\Influencers\Notifications\Resolvers\InfluencerRecipientResolver;
 use Ingenius\Core\Services\PackageHookManager;
 use Ingenius\Core\Services\TenantMiddlewareManager;
 use Ingenius\Core\Traits\RegistersConfigurations;
@@ -13,6 +19,7 @@ use Ingenius\Influencers\Context\CartCodeSource;
 use Ingenius\Influencers\Context\InfluencerContext;
 use Ingenius\Influencers\Extensions\InfluencerOrderExtension;
 use Ingenius\Influencers\Features\InfluencerCodesFeature;
+use Ingenius\Influencers\Features\InfluencerReportFeature;
 use Ingenius\Influencers\Features\ManageInfluencersFeature;
 use Ingenius\Influencers\Http\Middleware\InfluencerCodeMiddleware;
 use Ingenius\Influencers\Models\Influencer;
@@ -45,6 +52,7 @@ class InfluencersServiceProvider extends ServiceProvider
         $this->app->afterResolving(FeatureManager::class, function (FeatureManager $manager) {
             $manager->register(new ManageInfluencersFeature());
             $manager->register(new InfluencerCodesFeature());
+            $manager->register(new InfluencerReportFeature());
         });
 
         // Request context (DEC-003): scoped = one instance per request/job, never shared (RISK-003).
@@ -61,6 +69,28 @@ class InfluencersServiceProvider extends ServiceProvider
         // Order attribution (REQ-006) and influencer_warning (REQ-008); runs after discounts (10).
         $this->app->afterResolving(OrderExtensionManager::class, function (OrderExtensionManager $manager) {
             $manager->register($this->app->make(InfluencerOrderExtension::class));
+        });
+
+        // REQ-010: influencer.code_assigned notification (mirrors orders OrdersServiceProvider).
+        $this->app->afterResolving(EventRegistryService::class, function (EventRegistryService $registry) {
+            $registry->register(
+                eventClass: InfluencerCodeAssignedEvent::class,
+                key: InfluencerCodeAssignedEvent::KEY,
+                label: __('influencers::messages.email.code_assigned_label'),
+                // core renders core::emails.templates.{customer|admin}.{viewName}; resources/core-views
+                // provides that path and includes influencers::emails.code-assigned.
+                viewName: 'influencer-code-assigned',
+                recipientResolver: InfluencerRecipientResolver::class,
+                notifiable: true,
+                description: __('influencers::messages.email.code_assigned_description'),
+                package: 'influencers',
+                defaultChannels: ['email']
+            );
+        });
+
+        // DEC-016: new tenants get the code email enabled (mirrors CoinsServiceProvider).
+        $this->app->afterResolving(TenantInitializationManager::class, function (TenantInitializationManager $manager) {
+            $manager->register($this->app->make(InfluencersTenantInitializer::class));
         });
 
         $this->registerHooks();
@@ -132,6 +162,12 @@ class InfluencersServiceProvider extends ServiceProvider
 
         // Load views
         $this->loadViewsFrom(__DIR__.'/../../resources/views', 'influencers');
+        // Extra path in core's namespace for core::emails.templates.customer.influencer-code-assigned.
+        $this->loadViewsFrom(__DIR__.'/../../resources/core-views', 'core');
+
+        if ($this->app->runningInConsole()) {
+            $this->commands([EnableInfluencerNotificationsCommand::class]);
+        }
 
         // Load migrations
         $this->loadMigrationsFrom(__DIR__.'/../../database/migrations');

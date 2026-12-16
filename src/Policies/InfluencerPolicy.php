@@ -41,6 +41,16 @@ class InfluencerPolicy
         return $this->allows($user, self::DELETE);
     }
 
+    public function viewReport($user): bool
+    {
+        return $this->allows($user, self::REPORT_VIEW);
+    }
+
+    public function sendCode($user): bool
+    {
+        return $this->allows($user, self::CODES_SEND);
+    }
+
     protected function allows($user, string $permission): bool
     {
         $userClass = tenant_user_class();

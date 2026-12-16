@@ -7,6 +7,9 @@ namespace Ingenius\Influencers\Tests\Support;
  */
 class FakeTenant
 {
+    /** products StockAvailabilityService builds cache keys with tenant()->id. */
+    public string $id = 'test';
+
     public function __construct(public array $features = []) {}
 
     public function hasFeature(string $feature): bool

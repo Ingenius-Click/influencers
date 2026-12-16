@@ -40,8 +40,13 @@ class InfluencerOrderExtension extends BaseOrderExtension
 
     public function processOrder(Order $order, array $validatedData, array &$context): array
     {
-        if (! InfluencerContext::featureEnabled() || ! empty($context['is_manual_invoice'])) {
+        if (! InfluencerContext::featureEnabled()) {
             return [];
+        }
+
+        // CreateOrderAction::handle(…, $isManual) puts it in the context (not from the request).
+        if (! empty($context['is_manual_invoice'])) {
+            return $this->attributeManualInvoice($order, $validatedData, $context);
         }
 
         $influencerContext = app(InfluencerContext::class);
@@ -116,6 +121,60 @@ class InfluencerOrderExtension extends BaseOrderExtension
         }
 
         return [$units, $total];
+    }
+
+    /**
+     * REQ-009: manual invoice with influencer_code_id → attribution is_manual=true. The
+     * header/cart code is never used here. Prices are untouched (product_price_overrides rule).
+     *
+     * Units and saving come from the campaign's discounts in the context when there are any;
+     * otherwise (manual invoices are built without the cart, so there are usually none) units =
+     * quantity of the campaign's target products in the order and discount_total_cents = 0.
+     */
+    protected function attributeManualInvoice(Order $order, array $validatedData, array $context): array
+    {
+        $codeId = $validatedData['influencer_code_id'] ?? null;
+
+        if (empty($codeId)) {
+            return [];
+        }
+
+        $codeModel = InfluencerCode::query()->with('campaign')->find($codeId);
+
+        if (! $codeModel) {
+            return [];
+        }
+
+        $campaignId = (int) $codeModel->campaign_id;
+        [$units, $discountTotal] = $this->appliedByCampaign($context['discounts'] ?? [], $campaignId);
+
+        if ($units === 0 && $discountTotal === 0) {
+            $units = $this->targetUnitsInOrder($order, $codeModel);
+        }
+
+        InfluencerOrderAttribution::create([
+            'order_id' => $order->id,
+            'influencer_id' => $codeModel->influencer_id,
+            'influencer_code_id' => $codeModel->id,
+            'code' => $codeModel->code,
+            'campaign_id' => $campaignId,
+            'units' => $units,
+            'discount_total_cents' => $discountTotal,
+            'is_manual' => true,
+        ]);
+
+        return ['influencer' => ['code' => $codeModel->code, 'units' => $units]];
+    }
+
+    /** Quantity of the order lines whose product is an apply_to target of the code's campaign. */
+    protected function targetUnitsInOrder(Order $order, InfluencerCode $codeModel): int
+    {
+        $products = app(\Ingenius\Influencers\Services\InfluencerProductService::class);
+        $targetIds = $products->targetProductIds($codeModel->campaign);
+
+        return (int) $order->products()
+            ->when($targetIds !== null, fn ($q) => $q->whereIn('productible_id', $targetIds))
+            ->sum('quantity');
     }
 
     /** influencer_warning (CONTRATOS §1) when the code exists but its campaign no longer gives the price. */
