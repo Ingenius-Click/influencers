@@ -134,9 +134,40 @@ class InfluencerReportTest extends TestCase
         $this->assertStringContainsString('Attributed orders amount', $header['sales_amount_cents']);
         $this->assertStringContainsString('Attributed orders amount', $header['total_amount_cents']);
         $data = array_combine(\Ingenius\Influencers\Exports\InfluencerReportXlsx::COLUMNS, $rows[1]);
+        // JSON amounts are cents; the xlsx shows currency units (same figure as the screen).
+        $this->assertEquals(30.0, $data['sales_amount_cents']);
         foreach ($data as $key => $value) {
-            $this->assertEquals($json[$key], $value, $key);
+            $expected = str_ends_with($key, '_amount_cents') ? $json[$key] / 100 : $json[$key];
+            $this->assertEquals($expected, $value, $key);
         }
+    }
+
+    /** E2E bug: 1700000 cents must be exported as 17000 (currency units), not 1700000. */
+    public function test_export_amounts_in_currency_units(): void
+    {
+        $this->attributedOrder('completed', 1700000, 1);
+        $this->actingWith(['influencers.report.view']);
+
+        $response = $this->get('/api/influencers/report/export?from=2026-12-01&to=2026-12-31')->assertOk();
+        $path = tempnam(sys_get_temp_dir(), 'irx') . '.xlsx';
+        file_put_contents($path, $response->streamedContent());
+        $reader = new Reader();
+        $reader->open($path);
+        $values = [];
+        foreach ($reader->getSheetIterator() as $sheet) {
+            foreach ($sheet->getRowIterator() as $i => $row) {
+                if ($i === 2) {
+                    $values = array_combine(\Ingenius\Influencers\Exports\InfluencerReportXlsx::COLUMNS, $row->toArray());
+                }
+            }
+            break;
+        }
+        $reader->close();
+        @unlink($path);
+
+        $this->assertEquals(17000, $values['sales_amount_cents']);
+        $this->assertEquals(17000, $values['total_amount_cents']);
+        $this->assertSame(1, $values['sales_orders']);
     }
 
     /** Formula injection: text columns are written as text, never as formulas. */

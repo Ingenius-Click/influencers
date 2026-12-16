@@ -4,13 +4,16 @@ namespace Ingenius\Influencers\Exports;
 
 use Illuminate\Support\Collection;
 use OpenSpout\Common\Entity\Cell;
+use OpenSpout\Common\Entity\Cell\NumericCell;
 use OpenSpout\Common\Entity\Cell\StringCell;
+use OpenSpout\Common\Entity\Style\Style;
 use OpenSpout\Common\Entity\Row;
 use OpenSpout\Writer\XLSX\Writer;
 
 /**
  * REQ-007: the report as xlsx (openspout, streamed row by row). Same columns and figures
- * as the JSON (InfluencerReportService::build); headers from lang/{locale}/report.php.
+ * as the JSON (InfluencerReportService::build), except *_amount_cents, written in currency
+ * units (cents / 100, format #,##0.00) like the screen; headers from lang/{locale}/report.php.
  */
 class InfluencerReportXlsx
 {
@@ -44,6 +47,11 @@ class InfluencerReportXlsx
     {
         if (in_array($column, self::TEXT_COLUMNS, true)) {
             return new StringCell(self::neutralize((string) ($value ?? '')), null);
+        }
+
+        // Amounts: stored in cents, shown in currency units like the screen (2-decimal number format).
+        if (str_ends_with($column, '_amount_cents')) {
+            return new NumericCell(round(((int) $value) / 100, 2), (new Style())->setFormat('#,##0.00'));
         }
 
         return Cell::fromValue($value);
