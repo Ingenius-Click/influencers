@@ -363,8 +363,7 @@ class StorefrontInfluencerTest extends TestCase
         $five = $this->hookQueriesFor(5);
         $twenty = $this->hookQueriesFor(20);
 
-        fwrite(STDERR, "\n[queries] 5 products: {$five} · 20 products: {$twenty}\n");
-        $this->assertSame($five, $twenty);
+        $this->assertSame($five, $twenty, "Influencer hook queries: 5 products = {$five}, 20 products = {$twenty}");
     }
 
     public function test_promo_target_for_every_product_only_counts_products_above_promo(): void
@@ -382,6 +381,10 @@ class StorefrontInfluencerTest extends TestCase
         $this->assertNotContains($cheap, $this->filtered());
     }
 
+    /**
+     * Variations do NOT carry an `influencer` key: the label goes on the product; each
+     * variation brings its discounted sale_price (the campaign price) with the code.
+     */
     public function test_variations_of_detail_carry_the_influencer_price(): void
     {
         $variant = \Ingenius\Products\Models\ProductVariant::create(['product_id' => $this->target, 'sku' => 'GOR1-V', 'handle_stock' => false]);
@@ -391,5 +394,78 @@ class StorefrontInfluencerTest extends TestCase
 
         $this->assertSame(8000, $with->firstWhere('id', $variant->id)['sale_price']);
         $this->assertSame(10000, $without->firstWhere('id', $variant->id)['sale_price']);
+        $this->assertArrayNotHasKey('influencer', $with->firstWhere('id', $variant->id));
+    }
+
+    private function cardFor(int $productId, int $basePrice): array
+    {
+        $this->app->forgetScopedInstances();
+        app(\Ingenius\Influencers\Context\InfluencerContext::class)->setRequest('ANANAV', \Ingenius\Influencers\Context\InfluencerContext::SCOPE_LISTING);
+
+        return app(\Ingenius\Influencers\Services\InfluencerProductService::class)->extendProductArray([], [
+            'product_id' => $productId, 'product_class' => Product::class, 'base_price' => $basePrice, 'regular_price' => $basePrice,
+        ]);
+    }
+
+    private function variant(int $productId, ?int $salePrice, string $sku): void
+    {
+        \Ingenius\Products\Models\ProductVariant::create(['product_id' => $productId, 'sku' => $sku, 'sale_price' => $salePrice, 'handle_stock' => false]);
+    }
+
+    public function test_card_price_ignores_more_expensive_variant_percentage(): void
+    {
+        $this->variant($this->target, 15000, 'GOR1-V');
+
+        $this->assertSame(8000, $this->cardFor($this->target, 10000)['influencer']['price'] ?? null);
+    }
+
+    public function test_card_price_ignores_more_expensive_variant_promo(): void
+    {
+        $this->retarget(['discount_type' => 'promotional_price', 'discount_value' => 0], [
+            ['targetable_type' => Product::class, 'targetable_id' => $this->target, 'metadata' => $this->promo(7000)],
+        ]);
+        $this->variant($this->target, 15000, 'GOR1-V');
+
+        $this->assertSame(7000, $this->cardFor($this->target, 10000)['influencer']['price'] ?? null);
+    }
+
+    public function test_card_price_uses_hook_base_price(): void
+    {
+        $card = $this->cardFor($this->target, 20000);
+        $expected = app(\Ingenius\Discounts\Services\ProductDiscountService::class)
+            ->calculateFinalPrice(20000, ['product_id' => $this->target, 'product_class' => Product::class]);
+
+        $this->assertSame(16000, $expected);
+        $this->assertSame($expected, $card['influencer']['price'] ?? null);
+    }
+
+    public function test_bulk_warmed_listing_cache_includes_the_campaign(): void
+    {
+        $rows = collect($this->getJson('/api/shop/products?influencer=ANANAV', ['X-Influencer-Code' => 'ANANAV'])->assertOk()->json('data.data'));
+
+        $this->assertSame(8000, $rows->firstWhere('id', $this->target)['influencer']['price'] ?? null);
+        $cache = app(\Ingenius\Products\Services\ProductPriceCacheService::class);
+        $this->assertSame(8000, $cache->getFinalPrice($this->target, Product::class), 'bulk-warmed final price with code');
+        $this->assertGreaterThan(0, $cache->getStats()['bulk_operations']);
+    }
+
+    public function test_worst_case_preselection_with_variants(): void
+    {
+        $make = fn (string $sku) => Product::create([
+            'name' => $sku, 'sku' => $sku, 'slug' => strtolower($sku), 'regular_price' => 500, 'sale_price' => 500,
+            'visible' => true, 'handle_stock' => false, 'short_description' => 'x', 'description' => 'x', 'unit_of_measurement' => 'unit',
+        ])->id;
+        $inherits = $make('INH1');   // variant with sale_price null inherits 500: no saving
+        $this->variant($inherits, null, 'INH1-V');
+        $pricier = $make('PRI1');    // variant at 1500 > promo 1000: discounted
+        $this->variant($pricier, 1500, 'PRI1-V');
+        $this->retarget(['discount_type' => 'promotional_price', 'discount_value' => 0], [
+            ['targetable_type' => Product::class, 'targetable_id' => null, 'metadata' => $this->promo(1000)],
+        ]);
+
+        $ids = app(\Ingenius\Influencers\Services\InfluencerProductService::class)->targetProductIds($this->campaign->fresh());
+        sort($ids);
+
+        $this->assertSame([$this->target, $this->inCategory, $this->other, $pricier], $ids);
     }
 }
