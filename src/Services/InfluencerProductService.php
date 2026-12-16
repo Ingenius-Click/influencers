@@ -7,7 +7,6 @@ use Ingenius\Discounts\DataTransferObjects\DiscountContext;
 use Ingenius\Discounts\Enums\DiscountType;
 use Ingenius\Discounts\Enums\TargetAction;
 use Ingenius\Discounts\Models\DiscountCampaign;
-use Ingenius\Discounts\Models\DiscountTarget;
 use Ingenius\Discounts\Services\DiscountApplicatorFactory;
 use Ingenius\Discounts\Services\ProductDiscountService;
 use Ingenius\Influencers\Context\InfluencerContext;
@@ -47,8 +46,8 @@ class InfluencerProductService
     }
 
     /**
-     * product.array.extend: adds `influencer` only with a valid code, when the influencer
-     * campaign really discounts this product and that is the final price (DEC-006).
+     * product.array.extend: adds `influencer` only with a valid code, when the product
+     * itself is a target and discounts' real final price is below regular_price.
      */
     public function extendProductArray(array $data, array $hookContext): array
     {
@@ -61,21 +60,19 @@ class InfluencerProductService
             return $data;
         }
 
-        $basePrice = (int) $basePrice;
-        $saved = $this->savingsFor($codeModel->campaign, (int) $productId, $productClass, $basePrice);
-
-        if ($saved <= 0) {
+        // Label only for the product itself (not via its variants) when it is a target.
+        if (! $this->isOwnTarget($codeModel->campaign, (int) $productId, $productClass)) {
             return $data;
         }
 
-        $campaignPrice = $basePrice - $saved;
-        // Listings warm the price cache in bulk (one query set); detail falls back to discounts.
+        // The shown price is ALWAYS discounts' real final price: the bulk-warmed cache
+        // (listing, key with the code suffix) or calculateFinalPrice on the hook base_price.
+        // With a valid code DEC-006 makes the influencer campaign exclusive on its targets.
         $finalPrice = app(ProductPriceCacheService::class)->getFinalPrice((int) $productId, $productClass)
-            ?? app(ProductDiscountService::class)->calculateFinalPrice($basePrice, $hookContext);
+            ?? app(ProductDiscountService::class)->calculateFinalPrice((int) $basePrice, $hookContext);
         $regularPrice = (int) ($hookContext['regular_price'] ?? $basePrice);
 
-        // Only state a price discounts will really charge.
-        if ($finalPrice !== $campaignPrice || $finalPrice >= $regularPrice) {
+        if ($finalPrice >= $regularPrice) {
             return $data;
         }
 
@@ -107,50 +104,23 @@ class InfluencerProductService
     {
         $savings = $this->targetSavings($campaign);
 
-        return $savings === null ? null : array_keys(array_filter($savings, fn ($entry) => $entry['saved'] > 0));
+        return $savings === null ? null : array_keys($savings['listed']);
     }
 
     /**
-     * Saving of the campaign on the card's own base_price (hook value, in memory).
-     * The per-request map built by targetSavings() only decides WHETHER the product
-     * is a target; the amount is computed by the real applicator on a copy of the
-     * campaign whose targets are in memory (no queries per card):
-     * - percentage/fixed: no targets = applies to this item;
-     * - promotional_price: one product target with the promo price the real
-     *   applicator matched for this product.
+     * Whether the product ITSELF gets a saving from the campaign (per-request map;
+     * a variant-only target does not make its parent a target). null map = the
+     * campaign covers every product; the final-price check then decides.
      */
-    protected function savingsFor(DiscountCampaign $campaign, int $productId, string $productClass, int $basePrice): int
+    protected function isOwnTarget(DiscountCampaign $campaign, int $productId, string $productClass): bool
     {
         if ($productClass !== config('discounts.product_model')) {
-            return 0;
+            return false;
         }
 
         $map = $this->targetSavings($campaign);
-        $entry = $map === null ? null : ($map[$productId] ?? null);
 
-        if ($map !== null && ($entry === null || $entry['saved'] <= 0)) {
-            return 0;
-        }
-
-        $copy = $campaign->replicate();
-        $copy->id = $campaign->id;
-        $targets = collect();
-
-        if ($campaign->discount_type === DiscountType::PROMOTIONAL_PRICE->value) {
-            if (($entry['promo'] ?? null) === null) {
-                return 0;
-            }
-            $targets->push(new DiscountTarget([
-                'targetable_type' => $productClass,
-                'targetable_id' => $productId,
-                'target_action' => TargetAction::APPLY_TO->value,
-                'metadata' => ['promo_price_cents' => $entry['promo']],
-            ]));
-        }
-
-        $copy->setRelation('targets', $targets);
-
-        return $this->campaignSavings($copy, [$this->item($productId, $productClass, $basePrice)])[$productId]['saved'] ?? 0;
+        return $map === null || ($map['own'][$productId] ?? 0) > 0;
     }
 
     /**
@@ -164,9 +134,9 @@ class InfluencerProductService
      * lowest promo price; the others can never get a saving. The applicator still
      * has the last word (excludes, per-target prices).
      *
-     * @return array<int, array{saved:int, promo:?int}>|null product id => best saving among the
-     *         product and its variants (target decision only) and the promo price matched for the
-     *         product itself or, failing that, its variants; null = every product
+     * @return array{own: array<int,int>, listed: array<int,bool>}|null own = saving of each
+     *         product itself; listed = products discounted themselves or through a variant;
+     *         null = every product
      */
     protected function targetSavings(DiscountCampaign $campaign): ?array
     {
@@ -182,7 +152,7 @@ class InfluencerProductService
             // Without a promo price a target gives nothing; without targets, no product.
             $applyTo = $applyTo->filter(fn ($t) => isset($t->metadata['promo_price_cents']));
             if ($applyTo->isEmpty()) {
-                return $this->targetsCache[$campaign->id] = [];
+                return $this->targetsCache[$campaign->id] = ['own' => [], 'listed' => []];
             }
         } elseif ($applyTo->isEmpty()) {
             return $this->targetsCache[$campaign->id] = null;
@@ -259,17 +229,18 @@ class InfluencerProductService
     }
 
     /**
-     * Per PRODUCT id, given by the real applicator of the campaign: the best saving
-     * among the product and its variants, and the promo price matched (product first).
+     * One call to the real applicator of the campaign over all items. Savings are kept
+     * separately for products and variants (no max between them).
      *
-     * @return array<int, array{saved:int, promo:?int}>
+     * @return array{own: array<int,int>, listed: array<int,bool>}
      */
     protected function campaignSavings(DiscountCampaign $campaign, array $items): array
     {
+        $result = ['own' => [], 'listed' => []];
         $applicator = app(DiscountApplicatorFactory::class)->getApplicator($campaign->discount_type);
 
         if (! $applicator || empty($items)) {
-            return [];
+            return $result;
         }
 
         $parents = [];
@@ -281,22 +252,21 @@ class InfluencerProductService
             cartTotal: array_sum(array_column($items, 'base_total_in_cents')),
             cartItems: $items,
         );
+        $productModel = config('discounts.product_model');
 
-        $saved = [];
         foreach ($applicator->apply($campaign, $context)->affectedItems as $affected) {
-            $productId = $parents[$affected['productible_type'] . ':' . $affected['productible_id']] ?? null;
-            if ($productId === null) {
+            $saved = (int) ($affected['discount_amount'] ?? 0);
+            $parentId = $parents[$affected['productible_type'] . ':' . $affected['productible_id']] ?? null;
+            if ($saved <= 0 || $parentId === null) {
                 continue;
             }
-            $entry = $saved[$productId] ?? ['saved' => 0, 'promo' => null];
-            $entry['saved'] = max($entry['saved'], (int) ($affected['discount_amount'] ?? 0));
-            if (isset($affected['promo_price_cents']) && ($entry['promo'] === null || $affected['productible_id'] == $productId && $affected['productible_type'] === config('discounts.product_model'))) {
-                $entry['promo'] = (int) $affected['promo_price_cents'];
+            $result['listed'][$parentId] = true;
+            if ($affected['productible_type'] === $productModel) {
+                $result['own'][$parentId] = $saved;
             }
-            $saved[$productId] = $entry;
         }
 
-        return $saved;
+        return $result;
     }
 
     protected function item(int $id, string $class, int $price, ?int $parentId = null): array
