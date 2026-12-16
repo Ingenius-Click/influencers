@@ -26,9 +26,12 @@ class InfluencerController extends Controller
 
         $influencers = Influencer::query()
             ->with('codes.campaign')
-            ->when($request->query('search'), fn ($q, $search) => $q->where(fn ($q) => $q
-                ->where('name', 'like', "%{$search}%")
-                ->orWhere('alias', 'like', "%{$search}%")))
+            // LOWER(col) LIKE LOWER(?): case-insensitive on every driver (PostgreSQL's LIKE is not).
+            ->when($request->query('search'), fn ($q, $search) => $q->where(function ($q) use ($search) {
+                $grammar = $q->getQuery()->getGrammar();
+                $q->whereRaw('LOWER(' . $grammar->wrap('name') . ') LIKE LOWER(?)', ["%{$search}%"])
+                    ->orWhereRaw('LOWER(' . $grammar->wrap('alias') . ') LIKE LOWER(?)', ["%{$search}%"]);
+            }))
             ->orderByDesc('id')
             ->paginate(min(max((int) $request->query('per_page', 15), 1), 100));
 

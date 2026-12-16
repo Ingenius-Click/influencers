@@ -373,6 +373,41 @@ class CartOrderFlowTest extends TestCase
         $this->assertSame(0, Order::query()->count());
     }
 
+    private function manualInvoice(array $extra = [])
+    {
+        $user = new TestUser(['id' => 1, 'name' => 'Admin', 'email' => 'a@a.test']);
+        $user->permissions = [\Ingenius\Orders\Constants\InvoicePermissions::INVOICE_CREATE_MANUAL];
+        $this->actingAs($user, 'sanctum');
+
+        return $this->postJson('/api/invoices/manual', [
+            'customer_name' => 'Eva', 'customer_email' => 'eva@example.com', 'payment_date' => now()->toDateString(),
+            'products' => [['productible_id' => $this->target, 'quantity' => 1]],
+            'influencer_code_id' => $this->code->id,
+            ...$extra,
+        ]);
+    }
+
+    /** REQ-009: an inactive code is rejected (422). */
+    public function test_manual_invoice_rejects_inactive_code(): void
+    {
+        $this->code->update(['status' => 'inactive']);
+
+        $this->manualInvoice()->assertStatus(422)->assertJsonValidationErrors('influencer_code_id');
+        $this->assertSame(0, Order::query()->count());
+    }
+
+    /** REQ-009: an active code of a finished campaign is allowed (late invoices). */
+    public function test_manual_invoice_allows_finished_campaign(): void
+    {
+        $this->campaign->update(['start_date' => now()->subDays(10), 'end_date' => now()->subDay()]);
+
+        $this->manualInvoice()->assertOk();
+
+        $attribution = InfluencerOrderAttribution::query()->firstOrFail();
+        $this->assertTrue($attribution->is_manual);
+        $this->assertSame($this->code->id, (int) $attribution->influencer_code_id);
+    }
+
     /** A failing order transaction leaves no attribution behind. */
     public function test_failed_transaction_leaves_no_attribution(): void
     {

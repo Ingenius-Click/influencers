@@ -176,6 +176,8 @@ class InfluencerReportTest extends TestCase
 
         $this->getJson('/api/influencers/report?from=2026-12-01&to=2026-12-31')->assertStatus(403);
         $this->get('/api/influencers/report/export?from=2026-12-01&to=2026-12-31')->assertStatus(403);
+        // Authorized in the FormRequest, like the other requests: 403 before validation.
+        $this->getJson('/api/influencers/report?from=2026-12-31&to=2026-12-01')->assertStatus(403);
     }
 
     public function test_report_requires_valid_range(): void

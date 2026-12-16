@@ -6,6 +6,7 @@ use Closure;
 use Illuminate\Http\Request;
 use Ingenius\Influencers\Context\InfluencerContext;
 use Ingenius\Influencers\Services\CartCodeStore;
+use Ingenius\Influencers\Services\InvalidCodeLimiter;
 use Symfony\Component\HttpFoundation\Response;
 
 /**
@@ -27,6 +28,7 @@ class InfluencerCodeMiddleware
     public function __construct(
         protected InfluencerContext $context,
         protected CartCodeStore $cartCodes,
+        protected InvalidCodeLimiter $limiter,
     ) {}
 
     public function handle(Request $request, Closure $next): Response
@@ -36,8 +38,20 @@ class InfluencerCodeMiddleware
 
         if (InfluencerContext::featureEnabled()) {
             $header = InfluencerContext::normalize($request->header(self::HEADER));
+
+            // Over the invalid-code limit (REQ-003): the header is ignored before it is
+            // evaluated, so codes cannot keep being tried. The cart's own code still applies.
+            if ($header !== null && $this->limiter->tooManyAttempts($request)) {
+                $header = null;
+            }
+
             $scope = $this->scopeOf($request, $header);
             $this->context->setRequest($header, $scope);
+
+            // Only headers the context evaluates (scope != none) can be counted as invalid.
+            if ($header !== null && $scope !== InfluencerContext::SCOPE_NONE && $this->context->codeModel() === null) {
+                $this->limiter->hit($request);
+            }
 
             // Cart requests (add, update, view) with a valid header remember the code for the
             // cart (S04), so later cart/checkout/order requests work without the header.

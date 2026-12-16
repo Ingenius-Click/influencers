@@ -35,8 +35,9 @@ class InfluencerOrderExtension extends BaseOrderExtension
             return [];
         }
 
-        // The code's influencer must not be soft-deleted.
+        // Active code whose influencer is not soft-deleted; finished campaigns are allowed (late invoices).
         return ['influencer_code_id' => ['nullable', 'integer', \Illuminate\Validation\Rule::exists('influencer_codes', 'id')
+            ->where('status', 'active')
             ->whereIn('influencer_id', fn ($q) => $q->select('id')->from('influencers')->whereNull('deleted_at'))]];
     }
 

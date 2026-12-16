@@ -37,6 +37,23 @@ class InfluencerApiTest extends TestCase
         $this->postJson("/api/influencers/{$influencer->id}/codes", ['campaign_id' => 1, 'code' => 'ANANAV'])->assertStatus(403);
     }
 
+    /** Search ignores case (LOWER(col) LIKE LOWER(?), portable to PostgreSQL). */
+    public function test_index_search_is_case_insensitive(): void
+    {
+        Influencer::create(['name' => 'Ana López', 'alias' => 'AnaLo', 'status' => 'active']);
+        Influencer::create(['name' => 'Bea', 'alias' => 'bea', 'status' => 'active']);
+        $this->actingWith($this->allPermissions());
+        \Illuminate\Support\Facades\DB::enableQueryLog();
+
+        $this->getJson('/api/influencers?search=ANALO')->assertOk()->assertJsonCount(1, 'data.data')->assertJsonPath('data.data.0.alias', 'AnaLo');
+        $this->getJson('/api/influencers?search=ana l')->assertOk()->assertJsonCount(1, 'data.data');
+
+        // SQLite's LIKE already ignores ASCII case; PostgreSQL's does not, so the SQL must lower both sides.
+        $sql = strtolower(collect(\Illuminate\Support\Facades\DB::getQueryLog())->pluck('query')->implode(' '));
+        $this->assertStringContainsString('lower("name") like lower(?)', $sql);
+        $this->assertStringContainsString('lower("alias") like lower(?)', $sql);
+    }
+
     public function test_create_influencer_with_campaign_suggests_code_without_saving(): void
     {
         $campaign = $this->makeCampaign(['name' => 'Navidad']);

@@ -24,6 +24,6 @@ class FakeTenant
 
     public function getTenantKey()
     {
-        return 'test';
+        return $this->id;
     }
 }

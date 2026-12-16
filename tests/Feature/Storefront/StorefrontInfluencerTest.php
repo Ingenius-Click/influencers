@@ -144,6 +144,59 @@ class StorefrontInfluencerTest extends TestCase
         $this->assertSame(10000, $data['sale_price']);
     }
 
+    private function detailInfluencer(string $code, string $ip = '10.0.0.1'): ?array
+    {
+        return $this->withServerVariables(['REMOTE_ADDR' => $ip])
+            ->getJson("/api/shop/products/{$this->target}", ['X-Influencer-Code' => $code])->assertOk()->json('data.influencer');
+    }
+
+    private function exhaustWithInvalidHeaders(string $ip = '10.0.0.1'): void
+    {
+        for ($i = 0; $i < 10; $i++) {
+            $this->assertNull($this->detailInfluencer('NOPE' . $i, $ip));
+        }
+    }
+
+    /** REQ-003: after 10 invalid codes in a minute the header is ignored, even a valid one. */
+    public function test_invalid_header_limit_ignores_even_valid_code(): void
+    {
+        $this->exhaustWithInvalidHeaders();
+
+        $this->assertNull($this->detailInfluencer('ANANAV'));
+
+        $this->travel(61)->seconds();
+        $this->assertSame(8000, $this->detailInfluencer('ANANAV')['price']);
+    }
+
+    /** Valid codes never consume the limit. */
+    public function test_valid_code_repeated_is_not_limited(): void
+    {
+        for ($i = 0; $i < 12; $i++) {
+            $this->assertSame(8000, $this->detailInfluencer('ANANAV')['price']);
+        }
+    }
+
+    /** The limit is per tenant and IP. */
+    public function test_invalid_limit_is_per_ip_and_tenant(): void
+    {
+        $this->exhaustWithInvalidHeaders();
+
+        $this->assertSame(8000, $this->detailInfluencer('ANANAV', '10.0.0.2')['price']);
+
+        tenant()->id = 'other-tenant';
+        $this->assertSame(8000, $this->detailInfluencer('ANANAV')['price']);
+    }
+
+    /** Failed resolves share the counter with the header. */
+    public function test_invalid_resolves_count_for_the_header_limit(): void
+    {
+        for ($i = 0; $i < 10; $i++) {
+            $this->withServerVariables(['REMOTE_ADDR' => '10.0.0.1'])->getJson('/api/shop/influencer-codes/NOPE' . $i)->assertStatus(404);
+        }
+
+        $this->assertNull($this->detailInfluencer('ANANAV'));
+    }
+
     public function test_detail_with_header_shows_promotional_price(): void
     {
         $data = $this->getJson("/api/shop/products/{$this->target}", ['X-Influencer-Code' => 'ANANAV'])->assertOk()->json('data');

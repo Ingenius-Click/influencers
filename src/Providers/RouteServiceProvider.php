@@ -27,36 +27,8 @@ class RouteServiceProvider extends ServiceProvider
      */
     public function map(): void
     {
+        // Only tenant routes: the package has no central api/web routes.
         $this->mapTenantRoutes();
-        $this->mapApiRoutes();
-        $this->mapWebRoutes();
-    }
-
-    /**
-     * Define the "web" routes for the application.
-     *
-     * These routes all receive session state, CSRF protection, etc.
-     */
-    protected function mapWebRoutes(): void
-    {
-        Route::middleware('web')->group(function () {
-            require __DIR__.'/../../routes/web.php';
-        });
-    }
-
-    /**
-     * Define the "api" routes for the application.
-     *
-     * These routes are typically stateless.
-     */
-    protected function mapApiRoutes(): void
-    {
-        Route::middleware('api')
-            ->prefix('api')
-            ->name('api.')
-            ->group(function () {
-                require __DIR__.'/../../routes/api.php';
-            });
     }
 
     /**

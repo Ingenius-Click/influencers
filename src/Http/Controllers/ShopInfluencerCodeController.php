@@ -8,6 +8,8 @@ use Illuminate\Support\Facades\Response;
 use Ingenius\Influencers\Context\InfluencerContext;
 use Ingenius\Influencers\Models\InfluencerCode;
 use Ingenius\Influencers\Services\CampaignEligibilityService;
+use Ingenius\Influencers\Services\InvalidCodeLimiter;
+use Illuminate\Http\Request;
 
 /**
  * Public resolve (CONTRATOS §1, REQ-003). Any invalid case answers the same neutral
@@ -15,7 +17,7 @@ use Ingenius\Influencers\Services\CampaignEligibilityService;
  */
 class ShopInfluencerCodeController extends Controller
 {
-    public function show(string $code, CampaignEligibilityService $eligibility): JsonResponse
+    public function show(Request $request, string $code, CampaignEligibilityService $eligibility, InvalidCodeLimiter $limiter): JsonResponse
     {
         $model = InfluencerCode::query()
             ->with(['campaign', 'influencer'])
@@ -23,6 +25,9 @@ class ShopInfluencerCodeController extends Controller
             ->first();
 
         if (! $model || ! $eligibility->checkCode($model)->ok) {
+            // Shared with the header limit (InfluencerCodeMiddleware), on top of the route throttle.
+            $limiter->hit($request);
+
             return Response::api(message: __('influencers::messages.code.not_found'), code: 404);
         }
 
