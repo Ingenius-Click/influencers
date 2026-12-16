@@ -30,15 +30,25 @@ class StorefrontInfluencerTest extends TestCase
     private int $inCategory;
     private int $other;
     private DiscountCampaign $campaign;
+    private Category $category;
+
+    private const STOREFRONT_SRC = __DIR__ . '/../../../../storefront/src/';
+
+    private static bool $autoloadRegistered = false;
 
     public static function setUpBeforeClass(): void
     {
         parent::setUpBeforeClass();
 
+        if (self::$autoloadRegistered || ! is_dir(self::STOREFRONT_SRC)) {
+            return;
+        }
+
+        self::$autoloadRegistered = true;
         spl_autoload_register(function (string $class) {
             $prefix = 'Ingenius\\Storefront\\';
             if (str_starts_with($class, $prefix)) {
-                $file = __DIR__ . '/../../../../storefront/src/' . str_replace('\\', '/', substr($class, strlen($prefix))) . '.php';
+                $file = self::STOREFRONT_SRC . str_replace('\\', '/', substr($class, strlen($prefix))) . '.php';
                 if (is_file($file)) {
                     require $file;
                 }
@@ -63,6 +73,10 @@ class StorefrontInfluencerTest extends TestCase
 
     protected function setUp(): void
     {
+        if (! is_dir(self::STOREFRONT_SRC)) {
+            $this->markTestSkipped('storefront package not found next to influencers');
+        }
+
         parent::setUp();
         $this->withTenantFeatures(self::FEATURES);
 
@@ -70,7 +84,7 @@ class StorefrontInfluencerTest extends TestCase
         $this->inCategory = $this->product('Camiseta', 'CAM1');
         $this->other = $this->product('Taza', 'TAZ1');
 
-        $category = Category::create(['name' => 'Ropa', 'slug' => 'ropa']);
+        $this->category = $category = Category::create(['name' => 'Ropa', 'slug' => 'ropa']);
         DB::table('products_categories')->insert(['product_id' => $this->inCategory, 'category_id' => $category->id]);
 
         $this->campaign = $this->makeCampaign(['discount_value' => 20]);
@@ -172,5 +186,140 @@ class StorefrontInfluencerTest extends TestCase
         $detail = $this->getJson("/api/shop/products/{$this->target}")->assertOk()->json('data');
         $this->assertSame(10000, $detail['sale_price']);
         $this->assertArrayNotHasKey('influencer', $detail);
+    }
+
+    /** Replaces the campaign targets and type. */
+    private function retarget(array $campaignAttrs, array $targets): void
+    {
+        $this->campaign->targets()->delete();
+        $this->campaign->update($campaignAttrs);
+        foreach ($targets as $target) {
+            $this->campaign->targets()->create($target + ['target_action' => 'apply_to']);
+        }
+    }
+
+    private function promo(int $cents): array
+    {
+        return ['promo_price_cents' => $cents];
+    }
+
+    private function filtered(): array
+    {
+        return $this->listedIds($this->getJson('/api/shop/products?influencer=ANANAV', ['X-Influencer-Code' => 'ANANAV'])->assertOk());
+    }
+
+    private function detail(int $id, array $headers = ['X-Influencer-Code' => 'ANANAV']): array
+    {
+        return $this->getJson("/api/shop/products/{$id}", $headers)->assertOk()->json('data');
+    }
+
+    public function test_promotional_campaign_without_targets_targets_nothing(): void
+    {
+        $this->retarget(['discount_type' => 'promotional_price', 'discount_value' => 0], []);
+
+        $this->assertSame([], $this->filtered());
+        $this->assertArrayNotHasKey('influencer', $this->detail($this->target));
+    }
+
+    public function test_promotional_excludes_inside_category_leaves_product_out(): void
+    {
+        $this->retarget(['discount_type' => 'promotional_price', 'discount_value' => 0], [
+            ['targetable_type' => Category::class, 'targetable_id' => $this->category->id, 'metadata' => $this->promo(7000)],
+            ['targetable_type' => Product::class, 'targetable_id' => $this->target, 'metadata' => $this->promo(7000)],
+            ['targetable_type' => Product::class, 'targetable_id' => $this->inCategory, 'target_action' => 'excludes'],
+        ]);
+
+        $this->assertSame([$this->target], $this->filtered());
+        $this->assertArrayNotHasKey('influencer', $this->detail($this->inCategory));
+        $this->assertSame(7000, $this->detail($this->target)['influencer']['price']);
+    }
+
+    public function test_promotional_apply_to_without_promo_price_is_not_a_target(): void
+    {
+        $this->retarget(['discount_type' => 'promotional_price', 'discount_value' => 0], [
+            ['targetable_type' => Product::class, 'targetable_id' => $this->target, 'metadata' => $this->promo(6000)],
+            ['targetable_type' => Product::class, 'targetable_id' => $this->other],
+        ]);
+
+        $this->assertSame([$this->target], $this->filtered());
+        $this->assertArrayNotHasKey('influencer', $this->detail($this->other));
+    }
+
+    public function test_percentage_campaign_without_targets_targets_every_product(): void
+    {
+        $this->retarget(['discount_type' => 'percentage', 'discount_value' => 20], []);
+
+        $this->assertSame([$this->target, $this->inCategory, $this->other], $this->filtered());
+        $this->assertSame(8000, $this->detail($this->other)['influencer']['price']);
+    }
+
+    public function test_promo_price_not_below_sale_price_adds_no_influencer(): void
+    {
+        $this->retarget(['discount_type' => 'promotional_price', 'discount_value' => 0], [
+            ['targetable_type' => Product::class, 'targetable_id' => $this->target, 'metadata' => $this->promo(12000)],
+        ]);
+
+        $this->assertSame([], $this->filtered());
+        $this->assertArrayNotHasKey('influencer', $this->detail($this->target));
+    }
+
+    public function test_targets_equal_products_discounted_by_the_real_applicator(): void
+    {
+        $this->retarget(['discount_type' => 'promotional_price', 'discount_value' => 0], [
+            ['targetable_type' => Category::class, 'targetable_id' => $this->category->id, 'metadata' => $this->promo(9000)],
+            ['targetable_type' => Product::class, 'targetable_id' => $this->other, 'metadata' => $this->promo(10000)],
+            ['targetable_type' => Product::class, 'targetable_id' => $this->target],
+        ]);
+        $campaign = $this->campaign->fresh();
+
+        $items = collect([$this->target, $this->inCategory, $this->other])->map(fn ($id) => [
+            'productible_id' => $id, 'productible_type' => Product::class, 'quantity' => 1,
+            'base_price_per_unit_in_cents' => 10000, 'base_total_in_cents' => 10000,
+        ])->all();
+        $result = app(\Ingenius\Discounts\Services\DiscountApplicatorFactory::class)->getApplicator('promotional_price')
+            ->apply($campaign, \Ingenius\Discounts\DataTransferObjects\DiscountContext::fromCart(30000, $items));
+        $expected = collect($result->affectedItems)->where('discount_amount', '>', 0)->pluck('productible_id')->sort()->values()->all();
+
+        $resolved = app(\Ingenius\Influencers\Services\InfluencerProductService::class)->targetProductIds($campaign);
+        sort($resolved);
+
+        $this->assertSame([$this->inCategory], $expected);
+        $this->assertSame($expected, $resolved);
+    }
+
+    public function test_general_listings_with_valid_header_show_no_influencer_price(): void
+    {
+        $header = ['X-Influencer-Code' => 'ANANAV'];
+
+        foreach (['/api/shop/products', '/api/shop/products?influencer=OTHER', '/api/shop/best-selling-products'] as $url) {
+            $rows = collect($this->getJson($url, $header)->assertOk()->json('data.data') ?? $this->getJson($url, $header)->json('data'));
+            $target = $rows->firstWhere('id', $this->target);
+            if ($target) {
+                $this->assertArrayNotHasKey('influencer', $target, $url);
+                $this->assertSame(10000, $target['sale_price'], $url);
+            }
+            $this->assertFalse($rows->contains(fn ($row) => array_key_exists('influencer', $row)), $url);
+        }
+
+        $this->assertSame([$this->target, $this->inCategory, $this->other], $this->listedIds($this->getJson('/api/shop/products', $header)));
+    }
+
+    public function test_filtered_listing_shows_influencer_on_cards(): void
+    {
+        $rows = collect($this->getJson('/api/shop/products?influencer=ANANAV', ['X-Influencer-Code' => 'ANANAV'])->json('data.data'));
+
+        $this->assertSame(8000, $rows->firstWhere('id', $this->target)['influencer']['price']);
+    }
+
+    public function test_price_cache_suffix_is_empty_for_invalid_code(): void
+    {
+        $service = app(\Ingenius\Influencers\Services\InfluencerProductService::class);
+        $context = app(\Ingenius\Influencers\Context\InfluencerContext::class);
+
+        $context->setRequest('NOPE', \Ingenius\Influencers\Context\InfluencerContext::SCOPE_DETAIL);
+        $this->assertSame('', $service->priceCacheSuffix(''));
+
+        $context->setRequest('ANANAV', \Ingenius\Influencers\Context\InfluencerContext::SCOPE_DETAIL);
+        $this->assertSame('|ic:ANANAV', $service->priceCacheSuffix(''));
     }
 }

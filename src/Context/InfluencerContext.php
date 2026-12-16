@@ -16,7 +16,15 @@ class InfluencerContext
 {
     public const FEATURE = 'influencer-codes';
 
+    /** Request scopes where the influencer price may be shown (DEC-014, RISK-001). */
+    public const SCOPE_NONE = 'none';
+    public const SCOPE_LISTING = 'listing';   // /api/shop/products?influencer=<active code>
+    public const SCOPE_DETAIL = 'detail';     // /api/shop/products/{id}
+    public const SCOPE_CART = 'cart';         // cart, checkout and order routes (cart-code fallback)
+
     protected ?string $headerCode = null;
+
+    protected string $scope = self::SCOPE_NONE;
 
     protected bool $resolved = false;
 
@@ -32,15 +40,30 @@ class InfluencerContext
         protected CampaignEligibilityService $eligibility,
     ) {}
 
-    /** Loads the header code (null = no header) and discards anything resolved before. */
-    public function setHeaderCode(?string $code): void
+    /**
+     * Loads the request (header code, null = no header, and its scope) and discards
+     * anything resolved before. Outside an allowed scope there is no code at all.
+     */
+    public function setRequest(?string $headerCode, string $scope): void
     {
-        $code = $code === null ? null : strtoupper(trim($code));
-        $this->headerCode = $code === '' ? null : $code;
+        $this->headerCode = self::normalize($headerCode);
+        $this->scope = $scope;
         $this->resolved = false;
     }
 
-    /** Normalized code of the request (header or cart), valid or not. */
+    public function scope(): string
+    {
+        return $this->scope;
+    }
+
+    public static function normalize(?string $code): ?string
+    {
+        $code = $code === null ? null : strtoupper(trim($code));
+
+        return $code === '' ? null : $code;
+    }
+
+    /** Normalized code of the request (header or cart) in an allowed scope, valid or not. */
     public function code(): ?string
     {
         $this->resolve();
@@ -79,12 +102,20 @@ class InfluencerContext
             return;
         }
 
-        $code = $this->headerCode ?? $this->cartCodeSource->currentCode();
-        $this->code = $code === null ? null : strtoupper(trim($code));
+        if ($this->scope === self::SCOPE_NONE) {
+            return;
+        }
 
-        if (! $this->code) {
-            $this->code = null;
+        $code = $this->headerCode;
 
+        // The cart code is only a fallback on cart/checkout/order routes (DEC-014).
+        if ($code === null && $this->scope === self::SCOPE_CART) {
+            $code = self::normalize($this->cartCodeSource->currentCode());
+        }
+
+        $this->code = $code;
+
+        if ($this->code === null) {
             return;
         }
 

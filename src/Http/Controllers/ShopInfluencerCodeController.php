@@ -5,6 +5,7 @@ namespace Ingenius\Influencers\Http\Controllers;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Routing\Controller;
 use Illuminate\Support\Facades\Response;
+use Ingenius\Influencers\Context\InfluencerContext;
 use Ingenius\Influencers\Models\InfluencerCode;
 use Ingenius\Influencers\Services\CampaignEligibilityService;
 
@@ -18,7 +19,7 @@ class ShopInfluencerCodeController extends Controller
     {
         $model = InfluencerCode::query()
             ->with(['campaign', 'influencer'])
-            ->where('code', strtoupper(trim($code)))
+            ->where('code', InfluencerContext::normalize($code))
             ->first();
 
         if (! $model || ! $eligibility->checkCode($model)->ok) {

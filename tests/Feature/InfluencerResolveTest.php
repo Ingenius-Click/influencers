@@ -87,4 +87,18 @@ class InfluencerResolveTest extends TestCase
 
         $this->getJson('/api/shop/influencer-codes/ANANAV')->assertStatus(429);
     }
+
+    public function test_404_body_is_identical_for_every_invalid_case(): void
+    {
+        $bodies = [$this->getJson('/api/shop/influencer-codes/NOEXIS')->assertNotFound()->getContent()];
+
+        $cases = ['PAUS1' => ['is_active' => false], 'VENC1' => ['start_date' => now()->subDays(5), 'end_date' => now()->subDay()],
+            'AGOT1' => ['max_uses_total' => 1, 'current_uses' => 1]];
+        foreach ($cases as $code => $attrs) {
+            $this->code($attrs, $code);
+            $bodies[] = $this->getJson("/api/shop/influencer-codes/{$code}")->assertNotFound()->getContent();
+        }
+
+        $this->assertCount(1, array_unique($bodies));
+    }
 }
