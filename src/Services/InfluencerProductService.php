@@ -20,7 +20,7 @@ class InfluencerProductService
 {
     public const MESSAGE_KEY = 'influencer.exclusive_price';
 
-    /** @var array<int, int[]|null> campaign id => product ids (null = every product) */
+    /** @var array<int, array{own: array<int,int>, listed: array<int,bool>}|null> campaign id => targetSavings() map */
     protected array $targetsCache = [];
 
     public function __construct(
@@ -39,7 +39,9 @@ class InfluencerProductService
         $productIds = $this->targetProductIds($campaign);
 
         if ($productIds === null) {
-            return $query;
+            $excluded = array_keys($this->excludedProductIds($campaign));
+
+            return $excluded === [] ? $query : $query->whereNotIn($query->getModel()->getQualifiedKeyName(), $excluded);
         }
 
         return $query->whereIn($query->getModel()->getQualifiedKeyName(), $productIds);
@@ -120,7 +122,57 @@ class InfluencerProductService
 
         $map = $this->targetSavings($campaign);
 
-        return $map === null || ($map['own'][$productId] ?? 0) > 0;
+        return $map === null
+            ? ! isset($this->excludedProductIds($campaign)[$productId])
+            : ($map['own'][$productId] ?? 0) > 0;
+    }
+
+    /** @var array<int, array<int, bool>> campaign id => excluded product ids */
+    protected array $excludedCache = [];
+
+    /**
+     * Products excluded by `excludes` targets of a campaign for every product, memoized
+     * per request: direct products and products of excluded categories (one query per
+     * category). Decision: excluding a variant does NOT exclude its parent product
+     * (the parent and its other variants keep the campaign).
+     *
+     * @return array<int, bool>
+     */
+    protected function excludedProductIds(DiscountCampaign $campaign): array
+    {
+        if (array_key_exists($campaign->id, $this->excludedCache)) {
+            return $this->excludedCache[$campaign->id];
+        }
+
+        $productModel = config('discounts.product_model');
+        $categoryModel = config('discounts.category_model');
+        $excluded = [];
+
+        foreach ($campaign->targets->where('target_action', TargetAction::EXCLUDES->value) as $target) {
+            if ($target->targetable_type === $productModel && $target->targetable_id !== null) {
+                $excluded[(int) $target->targetable_id] = true;
+            } elseif ($target->targetable_type === $categoryModel && $target->targetable_id !== null) {
+                foreach ($this->productsOfCategory((int) $target->targetable_id) as $id) {
+                    $excluded[$id] = true;
+                }
+            }
+        }
+
+        return $this->excludedCache[$campaign->id] = $excluded;
+    }
+
+    /** @return int[] same rule as discounts' getProductsFromCategory */
+    protected function productsOfCategory(int $categoryId): array
+    {
+        $productModel = config('discounts.product_model');
+        $query = $productModel::query();
+        if (method_exists($productModel, 'categories')) {
+            $query->whereHas('categories', fn ($q) => $q->where('categories.id', $categoryId));
+        } else {
+            $query->where('category_id', $categoryId);
+        }
+
+        return $query->pluck('id')->map(fn ($id) => (int) $id)->all();
     }
 
     /**
@@ -136,7 +188,9 @@ class InfluencerProductService
      *
      * @return array{own: array<int,int>, listed: array<int,bool>}|null own = saving of each
      *         product itself; listed = products discounted themselves or through a variant;
-     *         null = every product
+     *         null = every product (percentage/fixed without apply_to targets); then the
+     *         `excludes` targets are resolved by excludedProductIds() (listing whereNotIn,
+     *         no label on excluded products)
      */
     protected function targetSavings(DiscountCampaign $campaign): ?array
     {
@@ -211,13 +265,7 @@ class InfluencerProductService
                 }
                 $variantIds[] = $target->targetable_id;
             } elseif ($target->targetable_type === $categoryModel && $target->targetable_id !== null) {
-                $query = $productModel::query();
-                if (method_exists($productModel, 'categories')) {
-                    $query->whereHas('categories', fn ($q) => $q->where('categories.id', $target->targetable_id));
-                } else {
-                    $query->where('category_id', $target->targetable_id);
-                }
-                array_push($ids, ...$query->pluck('id')->map(fn ($id) => (int) $id)->all());
+                array_push($ids, ...$this->productsOfCategory((int) $target->targetable_id));
             }
         }
 

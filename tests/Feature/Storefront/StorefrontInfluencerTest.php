@@ -509,9 +509,7 @@ class StorefrontInfluencerTest extends TestCase
         $this->cardFor($this->other, 10000); // loads the code into the context
         $final = app(\Ingenius\Discounts\Services\ProductDiscountService::class)
             ->calculateFinalPrice(10000, ['product_id' => $this->other, 'product_class' => Product::class]);
-        if ($final !== 10000) {
-            $this->markTestSkipped("discounts still applies percentage to an excluded product (final {$final}); pending discounts fix of excludes in Percentage/FixedAmount");
-        }
+        $this->assertSame(10000, $final, 'discounts respects excludes (7a81e4d)');
 
         $this->assertArrayNotHasKey('influencer', $this->cardFor($this->other, 10000));
         $this->assertSame(8000, $this->cardFor($this->target, 10000)['influencer']['price'] ?? null);
@@ -529,5 +527,39 @@ class StorefrontInfluencerTest extends TestCase
 
         $this->assertSame(7000, $expected);
         $this->assertSame($expected, $card['influencer']['price'] ?? null);
+    }
+
+    public function test_campaign_for_all_with_excludes_does_not_label_excluded_product_with_normal_offer(): void
+    {
+        $this->retarget(['discount_type' => 'percentage', 'discount_value' => 20], [
+            ['targetable_type' => Product::class, 'targetable_id' => $this->other, 'target_action' => 'excludes'],
+        ]);
+        $normal = $this->makeCampaign(['name' => 'Normal', 'discount_value' => 10, 'requires_influencer_code' => false]);
+        $normal->targets()->create(['targetable_type' => Product::class, 'targetable_id' => $this->other, 'target_action' => 'apply_to']);
+
+        $listing = $this->getJson('/api/shop/products?influencer=ANANAV', ['X-Influencer-Code' => 'ANANAV'])->assertOk();
+        $this->assertSame([$this->target, $this->inCategory], $this->listedIds($listing));
+
+        $card = $this->cardFor($this->other, 10000);
+        $this->assertArrayNotHasKey('influencer', $card);
+        $this->assertSame(9000, app(\Ingenius\Discounts\Services\ProductDiscountService::class)
+            ->calculateFinalPrice(10000, ['product_id' => $this->other, 'product_class' => Product::class]));
+
+        $detail = $this->detail($this->other);
+        $this->assertArrayNotHasKey('influencer', $detail);
+        $this->assertSame(9000, $detail['sale_price']);
+    }
+
+    public function test_campaign_for_all_excluding_a_category_or_a_variant(): void
+    {
+        $variant = $this->variantId($this->target, null, 'GOR1-V');
+        $this->retarget(['discount_type' => 'percentage', 'discount_value' => 20], [
+            ['targetable_type' => Category::class, 'targetable_id' => $this->category->id, 'target_action' => 'excludes'],
+            ['targetable_type' => \Ingenius\Products\Models\ProductVariant::class, 'targetable_id' => $variant, 'target_action' => 'excludes'],
+        ]);
+
+        // Category excluded -> its product out; excluding a variant does NOT exclude its parent.
+        $this->assertSame([$this->target, $this->other], $this->filtered());
+        $this->assertArrayNotHasKey('influencer', $this->cardFor($this->inCategory, 10000));
     }
 }
