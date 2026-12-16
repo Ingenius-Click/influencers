@@ -7,6 +7,7 @@ return [
         'taken' => 'Ese código ya está en uso.',
         'collision' => 'El código coincide con el nombre o SKU de un producto, una variante o una categoría.',
         'campaign_taken' => 'Este influencer ya tiene un código para esa campaña.',
+        'has_attributions' => 'El código tiene pedidos atribuidos y no se puede borrar.',
     ],
     'campaign' => [
         'not_influencer' => 'La campaña no es de influencer.',

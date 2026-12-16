@@ -7,6 +7,7 @@ return [
         'taken' => 'That code is already in use.',
         'collision' => 'The code matches the name or SKU of a product, a variant or a category.',
         'campaign_taken' => 'This influencer already has a code for that campaign.',
+        'has_attributions' => 'The code has attributed orders and cannot be deleted.',
     ],
     'campaign' => [
         'not_influencer' => 'The campaign is not an influencer campaign.',

@@ -5,6 +5,7 @@ namespace Ingenius\Influencers\Http\Middleware;
 use Closure;
 use Illuminate\Http\Request;
 use Ingenius\Influencers\Context\InfluencerContext;
+use Ingenius\Influencers\Services\CartCodeStore;
 use Symfony\Component\HttpFoundation\Response;
 
 /**
@@ -24,7 +25,8 @@ class InfluencerCodeMiddleware
     public const CART_PATHS = ['api/cart', 'api/cart/*', 'api/small-cart', 'api/checkout/*'];
 
     public function __construct(
-        protected InfluencerContext $context
+        protected InfluencerContext $context,
+        protected CartCodeStore $cartCodes,
     ) {}
 
     public function handle(Request $request, Closure $next): Response
@@ -34,7 +36,18 @@ class InfluencerCodeMiddleware
 
         if (InfluencerContext::featureEnabled()) {
             $header = InfluencerContext::normalize($request->header(self::HEADER));
-            $this->context->setRequest($header, $this->scopeOf($request, $header));
+            $scope = $this->scopeOf($request, $header);
+            $this->context->setRequest($header, $scope);
+
+            // Cart requests (add, update, view) with a valid header remember the code for the
+            // cart (S04), so later cart/checkout/order requests work without the header.
+            if ($header !== null && $scope === InfluencerContext::SCOPE_CART && ! $request->is('api/orders')) {
+                $code = $this->context->codeModel();
+
+                if ($code !== null) {
+                    $this->cartCodes->remember($code);
+                }
+            }
         }
 
         return $next($request);

@@ -11,13 +11,15 @@ use Ingenius\Core\Traits\RegistersConfigurations;
 use Ingenius\Core\Traits\RegistersMigrations;
 use Ingenius\Influencers\Context\CartCodeSource;
 use Ingenius\Influencers\Context\InfluencerContext;
-use Ingenius\Influencers\Context\NullCartCodeSource;
+use Ingenius\Influencers\Extensions\InfluencerOrderExtension;
 use Ingenius\Influencers\Features\InfluencerCodesFeature;
 use Ingenius\Influencers\Features\ManageInfluencersFeature;
 use Ingenius\Influencers\Http\Middleware\InfluencerCodeMiddleware;
 use Ingenius\Influencers\Models\Influencer;
 use Ingenius\Influencers\Policies\InfluencerPolicy;
+use Ingenius\Influencers\Services\CartCodeStore;
 use Ingenius\Influencers\Services\InfluencerProductService;
+use Ingenius\Orders\Services\OrderExtensionManager;
 
 class InfluencersServiceProvider extends ServiceProvider
 {
@@ -46,13 +48,19 @@ class InfluencersServiceProvider extends ServiceProvider
         });
 
         // Request context (DEC-003): scoped = one instance per request/job, never shared (RISK-003).
-        // S04 replaces the null cart source with influencer_cart_codes.
-        $this->app->bindIf(CartCodeSource::class, NullCartCodeSource::class);
+        // The cart fallback is influencer_cart_codes (S04); only read in the cart scope (DEC-014).
+        $this->app->scoped(CartCodeStore::class);
+        $this->app->bind(CartCodeSource::class, fn ($app) => $app->make(CartCodeStore::class));
         $this->app->scoped(InfluencerContext::class);
         $this->app->scoped(InfluencerProductService::class);
 
         $this->app->afterResolving(TenantMiddlewareManager::class, function (TenantMiddlewareManager $manager) {
             $manager->register(InfluencerCodeMiddleware::class, 30);
+        });
+
+        // Order attribution (REQ-006) and influencer_warning (REQ-008); runs after discounts (10).
+        $this->app->afterResolving(OrderExtensionManager::class, function (OrderExtensionManager $manager) {
+            $manager->register($this->app->make(InfluencerOrderExtension::class));
         });
 
         $this->registerHooks();
@@ -81,6 +89,19 @@ class InfluencersServiceProvider extends ServiceProvider
                 fn (array $data, $context = []) => $this->app->make(InfluencerProductService::class)->extendProductArray($data, $context),
                 20
             );
+
+            // After shopcart's cart merge (10): the guest cart code moves to the user.
+            $manager->register('auth.login', function ($data, $context = []) {
+                if (InfluencerContext::featureEnabled()) {
+                    $this->app->make(CartCodeStore::class)->moveGuestToUser(
+                        $context['guest_token'] ?? null,
+                        $context['user_id'] ?? null,
+                        $context['user_class'] ?? null,
+                    );
+                }
+
+                return $data;
+            }, 20);
 
             $manager->register(
                 'product.price_cache.context_key',

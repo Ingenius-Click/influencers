@@ -15,6 +15,7 @@ use Ingenius\Influencers\Http\Requests\SuggestCodeRequest;
 use Ingenius\Influencers\Http\Resources\InfluencerCodeResource;
 use Ingenius\Influencers\Models\Influencer;
 use Ingenius\Influencers\Models\InfluencerCode;
+use Ingenius\Influencers\Models\InfluencerOrderAttribution;
 use Ingenius\Influencers\Services\CodeGenerator;
 
 class InfluencerCodeController extends Controller
@@ -52,7 +53,11 @@ class InfluencerCodeController extends Controller
         $this->authorizeForUser(AuthHelper::getUser(), 'update', $influencer);
         abort_unless($code->influencer_id === $influencer->id, 404);
 
-        // Codes with attributions cannot be deleted: enforced in S04.
+        // Codes with attributed orders cannot be deleted (the report depends on them).
+        if (InfluencerOrderAttribution::query()->where('influencer_code_id', $code->id)->exists()) {
+            throw ValidationException::withMessages(['code' => __('influencers::messages.code.has_attributions')]);
+        }
+
         $code->delete();
 
         return Response::api(message: __('influencers::messages.code_deleted'));
