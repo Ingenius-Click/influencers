@@ -12,6 +12,8 @@ use Illuminate\Support\Facades\DB;
  * - sales: paid (payforms PaidOrderStatus) + completed (orders OrderStatusEnum);
  * - pending: new; cancelled: cancelled; other: any other status, so the totals add up.
  *
+ * *_amount_cents = total of the attributed orders (orders.total_amount, the whole order, not only
+ * the campaign products; decided by the person, README §10). Labelled "attributed orders amount".
  * Amounts are orders.total_amount: integer cents in the order's base currency
  * (orders.current_base_currency, OrderAmountTrait::getBaseTotalAmountInCentsAttribute).
  * Rows are also grouped by that currency: one row per influencer, campaign AND currency,

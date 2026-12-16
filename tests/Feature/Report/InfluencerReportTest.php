@@ -130,6 +130,9 @@ class InfluencerReportTest extends TestCase
 
         $this->assertCount(2, $rows);
         $this->assertSame(__('influencers::report.columns.influencer_alias'), $rows[0][0]);
+        $header = array_combine(\Ingenius\Influencers\Exports\InfluencerReportXlsx::COLUMNS, $rows[0]);
+        $this->assertStringContainsString('Attributed orders amount', $header['sales_amount_cents']);
+        $this->assertStringContainsString('Attributed orders amount', $header['total_amount_cents']);
         $data = array_combine(\Ingenius\Influencers\Exports\InfluencerReportXlsx::COLUMNS, $rows[1]);
         foreach ($data as $key => $value) {
             $this->assertEquals($json[$key], $value, $key);
