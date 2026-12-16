@@ -2,6 +2,7 @@
 
 return [
     'code' => [
+        'not_found' => 'Code not found.',
         'format' => 'The code must have 4 to 6 letters or numbers.',
         'taken' => 'That code is already in use.',
         'collision' => 'The code matches the name or SKU of a product, a variant or a category.',
@@ -24,5 +25,6 @@ return [
     'code_created' => 'Code created',
     'code_updated' => 'Code updated',
     'code_deleted' => 'Code deleted',
+    'code_resolved' => 'Code resolved',
     'code_suggested' => 'Code suggested',
 ];

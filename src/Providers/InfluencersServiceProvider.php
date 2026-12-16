@@ -5,11 +5,19 @@ namespace Ingenius\Influencers\Providers;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\ServiceProvider;
 use Ingenius\Core\Services\FeatureManager;
+use Ingenius\Core\Services\PackageHookManager;
+use Ingenius\Core\Services\TenantMiddlewareManager;
 use Ingenius\Core\Traits\RegistersConfigurations;
 use Ingenius\Core\Traits\RegistersMigrations;
+use Ingenius\Influencers\Context\CartCodeSource;
+use Ingenius\Influencers\Context\InfluencerContext;
+use Ingenius\Influencers\Context\NullCartCodeSource;
+use Ingenius\Influencers\Features\InfluencerCodesFeature;
 use Ingenius\Influencers\Features\ManageInfluencersFeature;
+use Ingenius\Influencers\Http\Middleware\InfluencerCodeMiddleware;
 use Ingenius\Influencers\Models\Influencer;
 use Ingenius\Influencers\Policies\InfluencerPolicy;
+use Ingenius\Influencers\Services\InfluencerProductService;
 
 class InfluencersServiceProvider extends ServiceProvider
 {
@@ -34,6 +42,51 @@ class InfluencersServiceProvider extends ServiceProvider
         // Register features
         $this->app->afterResolving(FeatureManager::class, function (FeatureManager $manager) {
             $manager->register(new ManageInfluencersFeature());
+            $manager->register(new InfluencerCodesFeature());
+        });
+
+        // Request context (DEC-003): scoped = one instance per request/job, never shared (RISK-003).
+        // S04 replaces the null cart source with influencer_cart_codes.
+        $this->app->bindIf(CartCodeSource::class, NullCartCodeSource::class);
+        $this->app->scoped(InfluencerContext::class);
+        $this->app->scoped(InfluencerProductService::class);
+
+        $this->app->afterResolving(TenantMiddlewareManager::class, function (TenantMiddlewareManager $manager) {
+            $manager->register(InfluencerCodeMiddleware::class, 30);
+        });
+
+        $this->registerHooks();
+    }
+
+    /**
+     * Hooks of CONTRATOS §2. Handlers resolve the scoped services on every call.
+     */
+    protected function registerHooks(): void
+    {
+        $this->app->afterResolving(PackageHookManager::class, function (PackageHookManager $manager) {
+            $manager->register(
+                'discounts.influencer.allowed_campaign_ids',
+                fn (array $ids) => array_values(array_unique([...$ids, ...$this->app->make(InfluencerContext::class)->allowedCampaignIds()])),
+                10
+            );
+
+            $manager->register(
+                'products.query.influencer',
+                fn ($query, $context = []) => $this->app->make(InfluencerProductService::class)->filterQuery($query, $context),
+                10
+            );
+
+            $manager->register(
+                'product.array.extend',
+                fn (array $data, $context = []) => $this->app->make(InfluencerProductService::class)->extendProductArray($data, $context),
+                20
+            );
+
+            $manager->register(
+                'product.price_cache.context_key',
+                fn ($suffix) => $this->app->make(InfluencerProductService::class)->priceCacheSuffix((string) $suffix),
+                10
+            );
         });
     }
 

@@ -2,6 +2,7 @@
 
 return [
     'code' => [
+        'not_found' => 'Código no encontrado.',
         'format' => 'El código debe tener entre 4 y 6 letras o números.',
         'taken' => 'Ese código ya está en uso.',
         'collision' => 'El código coincide con el nombre o SKU de un producto, una variante o una categoría.',
@@ -24,5 +25,6 @@ return [
     'code_created' => 'Código creado',
     'code_updated' => 'Código actualizado',
     'code_deleted' => 'Código eliminado',
+    'code_resolved' => 'Código resuelto',
     'code_suggested' => 'Código sugerido',
 ];

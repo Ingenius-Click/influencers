@@ -3,6 +3,7 @@
 use Illuminate\Support\Facades\Route;
 use Ingenius\Influencers\Http\Controllers\InfluencerCodeController;
 use Ingenius\Influencers\Http\Controllers\InfluencerController;
+use Ingenius\Influencers\Http\Controllers\ShopInfluencerCodeController;
 
 /*
 |--------------------------------------------------------------------------
@@ -30,4 +31,11 @@ Route::middleware(['api', 'tenant.user'])
 
         Route::apiResource('influencers', InfluencerController::class)
             ->middleware('tenant.has.feature:manage-influencers');
+    });
+
+// Public resolve (CONTRATOS §1): neutral 404 for any invalid code.
+Route::middleware(['api', 'throttle:10,1', 'tenant.has.feature:influencer-codes'])
+    ->prefix('api/shop')
+    ->group(function () {
+        Route::get('influencer-codes/{code}', [ShopInfluencerCodeController::class, 'show']);
     });
