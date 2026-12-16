@@ -189,6 +189,37 @@ class StorefrontInfluencerTest extends TestCase
     }
 
     /** Replaces the campaign targets and type. */
+    /** P1 cap: the label keeps the promo unit price (showcase) and exposes max_units. */
+    public function test_detail_and_listing_with_unit_cap_show_promo_price_and_max_units(): void
+    {
+        $this->retarget(['discount_type' => 'promotional_price', 'discount_value' => 0, 'max_units_per_order' => 2], [
+            ['targetable_type' => Product::class, 'targetable_id' => $this->target, 'metadata' => $this->promo(6000)],
+        ]);
+
+        $expected = ['code' => 'ANANAV', 'price' => 6000, 'regular_price' => 10000, 'message_key' => 'influencer.exclusive_price', 'max_units' => 2];
+        $this->assertSame($expected, $this->detail($this->target)['influencer']);
+
+        $listed = collect($this->getJson('/api/shop/products?influencer=ANANAV', ['X-Influencer-Code' => 'ANANAV'])->assertOk()->json('data.data')
+            ?? [])->firstWhere('id', $this->target);
+        $this->assertSame($expected, $listed['influencer']);
+
+        // RISK-001: still nothing without the header.
+        $this->assertArrayNotHasKey('influencer', $this->detail($this->target, []));
+    }
+
+    /** Without a cap the label has no max_units (unchanged). */
+    public function test_detail_without_unit_cap_has_no_max_units(): void
+    {
+        $this->retarget(['discount_type' => 'promotional_price', 'discount_value' => 0], [
+            ['targetable_type' => Product::class, 'targetable_id' => $this->target, 'metadata' => $this->promo(6000)],
+        ]);
+
+        $this->assertSame(
+            ['code' => 'ANANAV', 'price' => 6000, 'regular_price' => 10000, 'message_key' => 'influencer.exclusive_price'],
+            $this->detail($this->target)['influencer']
+        );
+    }
+
     private function retarget(array $campaignAttrs, array $targets): void
     {
         $this->campaign->targets()->delete();

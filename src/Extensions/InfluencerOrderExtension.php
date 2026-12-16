@@ -10,14 +10,15 @@ use Ingenius\Influencers\Services\CampaignEligibilityService;
 use Ingenius\Influencers\Services\CartCodeStore;
 use Ingenius\Influencers\Services\EligibilityResult;
 use Ingenius\Orders\Extensions\BaseOrderExtension;
+use Ingenius\Orders\Http\Requests\CreateManualInvoiceRequest;
 use Ingenius\Orders\Models\Order;
 
 /**
  * Order attribution (REQ-006) and stale-code warning (REQ-008, RULE-008).
  *
- * Never recalculates prices: units and discount_total_cents come from the product
- * discounts that discounts already applied to the order (context['discounts'], the
- * same data DiscountExtensionForOrderCreation records as DiscountUsage). Runs after it.
+ * Never recalculates prices: units and discount_total_cents come from what discounts
+ * already applied to the order (context['discounts'] product and cart discounts, the same
+ * data DiscountExtensionForOrderCreation records as DiscountUsage). Runs after it.
  */
 class InfluencerOrderExtension extends BaseOrderExtension
 {
@@ -29,7 +30,11 @@ class InfluencerOrderExtension extends BaseOrderExtension
 
     public function getValidationRules(Request $request): array
     {
-        // Manual invoice only (S05).
+        // Manual invoice only (S05): the storefront order never takes a code id from the body.
+        if (! $request instanceof CreateManualInvoiceRequest) {
+            return [];
+        }
+
         return ['influencer_code_id' => ['nullable', 'integer', 'exists:influencer_codes,id']];
     }
 
@@ -56,20 +61,7 @@ class InfluencerOrderExtension extends BaseOrderExtension
         }
 
         $campaignId = (int) $codeModel->campaign_id;
-        $max = $codeModel->campaign->max_units_per_order;
-        $units = 0;
-        $discountTotal = 0;
-
-        foreach ($context['discounts']['product_discounts'] ?? [] as $discount) {
-            if ((int) ($discount['campaign_id'] ?? 0) !== $campaignId) {
-                continue;
-            }
-
-            $quantity = (int) ($discount['quantity'] ?? 1);
-            // Same rule as discounts' PromotionalPriceApplicator (P1): only N units get the price.
-            $units += $max === null ? $quantity : min($quantity, (int) $max);
-            $discountTotal += (int) ($discount['amount_saved'] ?? 0);
-        }
+        [$units, $discountTotal] = $this->appliedByCampaign($context['discounts'] ?? [], $campaignId);
 
         if ($units === 0) {
             return [];
@@ -87,6 +79,43 @@ class InfluencerOrderExtension extends BaseOrderExtension
         ]);
 
         return ['influencer' => ['code' => $codeModel->code, 'units' => $units]];
+    }
+
+    /**
+     * Units and saving of the campaign as discounts applied them to the order: product
+     * discounts (quantity = discounted units) and, for campaigns with max_units_per_order,
+     * the capped cart discount (affected_items.discounted_units). A campaign is counted
+     * from the cart discount when it appears there, never twice.
+     *
+     * @return array{0: int, 1: int}
+     */
+    protected function appliedByCampaign(array $discounts, int $campaignId): array
+    {
+        $units = 0;
+        $total = 0;
+
+        foreach ($discounts['cart_discounts'] ?? [] as $discount) {
+            if ((int) ($discount['campaign_id'] ?? 0) !== $campaignId) {
+                continue;
+            }
+            $total += (int) ($discount['amount_saved'] ?? 0);
+            foreach ($discount['affected_items'] ?? [] as $item) {
+                $units += (int) ($item['discounted_units'] ?? 0);
+            }
+        }
+
+        if ($units > 0 || $total > 0) {
+            return [$units, $total];
+        }
+
+        foreach ($discounts['product_discounts'] ?? [] as $discount) {
+            if ((int) ($discount['campaign_id'] ?? 0) === $campaignId) {
+                $units += (int) ($discount['quantity'] ?? 1);
+                $total += (int) ($discount['amount_saved'] ?? 0);
+            }
+        }
+
+        return [$units, $total];
     }
 
     /** influencer_warning (CONTRATOS §1) when the code exists but its campaign no longer gives the price. */

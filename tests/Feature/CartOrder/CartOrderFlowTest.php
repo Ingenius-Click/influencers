@@ -252,17 +252,60 @@ class CartOrderFlowTest extends TestCase
         );
     }
 
-    /** P1: max_units_per_order=2 with qty 3 → only 2 units attributed. */
+    /** P1: max_units_per_order=2 with qty 3 → 2 units at 6000 + 1 at 10000 = 22000 paid; 2 units attributed. */
     public function test_units_are_capped_by_max_units_per_order(): void
     {
         $this->campaign->update(['max_units_per_order' => 2]);
         $this->addToCart(3);
 
+        $cart = $this->cartCall('GET', '/api/cart')->assertOk()->json('data');
+        $this->assertSame(22000, (int) round($cart['total']));
+
         $this->placeOrder()->assertOk();
 
+        $this->assertSame(22000, (int) Order::query()->value('total_amount'));
         $attribution = InfluencerOrderAttribution::query()->firstOrFail();
         $this->assertSame(2, (int) $attribution->units);
         $this->assertSame(8000, (int) $attribution->discount_total_cents);
+    }
+
+    /** P1 within the cap: qty 2, cap 2 → 12000. */
+    public function test_quantity_within_cap_pays_promo_for_all_units(): void
+    {
+        $this->campaign->update(['max_units_per_order' => 2]);
+        $this->addToCart(2);
+
+        $this->assertSame(12000, (int) round($this->cartCall('GET', '/api/cart')->assertOk()->json('data.total')));
+
+        $this->placeOrder()->assertOk();
+
+        $this->assertSame(12000, (int) Order::query()->value('total_amount'));
+        $attribution = InfluencerOrderAttribution::query()->firstOrFail();
+        $this->assertSame(2, (int) $attribution->units);
+        $this->assertSame(8000, (int) $attribution->discount_total_cents);
+    }
+
+    /** A cart with the code already stored does not rewrite the row on every cart request. */
+    public function test_remember_does_not_rewrite_the_same_code(): void
+    {
+        $this->addToCart(1);
+        $row = InfluencerCartCode::query()->firstOrFail();
+        $row->forceFill(['updated_at' => now()->subHour()])->saveQuietly();
+        $stamp = $row->fresh()->updated_at->toDateTimeString();
+
+        $this->cartCall('GET', '/api/cart', [], ['X-Influencer-Code' => 'ANANAV'])->assertOk();
+
+        $this->assertSame($stamp, InfluencerCartCode::query()->firstOrFail()->updated_at->toDateTimeString());
+    }
+
+    /** influencer_code_id is only validated on the manual invoice (S05), not on the storefront order. */
+    public function test_influencer_code_id_rule_only_on_manual_invoice(): void
+    {
+        $extension = new \Ingenius\Influencers\Extensions\InfluencerOrderExtension();
+
+        $this->assertSame([], $extension->getValidationRules(\Illuminate\Http\Request::create('/api/orders', 'POST')));
+        $manual = new \Ingenius\Orders\Http\Requests\CreateManualInvoiceRequest($this->app->make(OrderExtensionManager::class));
+        $this->assertArrayHasKey('influencer_code_id', $extension->getValidationRules($manual));
     }
 
     /** A failing order transaction leaves no attribution behind. */

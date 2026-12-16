@@ -34,7 +34,7 @@ class CartCodeStore implements CartCodeSource
         return $guestToken ? ['guest_token' => $guestToken] : null;
     }
 
-    /** Stores (or replaces) the code of the current cart. */
+    /** Stores (or replaces) the code of the current cart; no write when it already has it. */
     public function remember(InfluencerCode $code): void
     {
         $owner = $this->owner();
@@ -43,11 +43,13 @@ class CartCodeStore implements CartCodeSource
             return;
         }
 
-        InfluencerCartCode::query()->updateOrCreate($owner, [
-            'influencer_code_id' => $code->id,
-            'campaign_id' => $code->campaign_id,
-            'expires_at' => $code->campaign?->end_date,
-        ])->touch();
+        if ($this->currentCode() !== $code->code) {
+            InfluencerCartCode::query()->updateOrCreate($owner, [
+                'influencer_code_id' => $code->id,
+                'campaign_id' => $code->campaign_id,
+                'expires_at' => $code->campaign?->end_date,
+            ])->touch();
+        }
 
         $this->loaded = true;
         $this->current = $code->code;

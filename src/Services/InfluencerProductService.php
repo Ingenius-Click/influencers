@@ -70,8 +70,16 @@ class InfluencerProductService
         // The shown price is ALWAYS discounts' real final price: the bulk-warmed cache
         // (listing, key with the code suffix) or calculateFinalPrice on the hook base_price.
         // With a valid code DEC-006 makes the influencer campaign exclusive on its targets.
-        $finalPrice = app(ProductPriceCacheService::class)->getFinalPrice((int) $productId, $productClass)
-            ?? app(ProductDiscountService::class)->calculateFinalPrice((int) $basePrice, $hookContext);
+        // Campaigns with max_units_per_order do not lower the final unit price (the capped
+        // saving is a cart discount, P1): their real per-unit price up to the cap is the showcase.
+        $campaign = $codeModel->campaign;
+        $hasCap = $campaign->hasUnitCap();
+        $cache = app(ProductPriceCacheService::class);
+        $finalPrice = $hasCap
+            ? ($cache->getShowcasePrice((int) $productId, $productClass)
+                ?? app(ProductDiscountService::class)->calculateShowcasePrice((int) $basePrice, $hookContext))
+            : ($cache->getFinalPrice((int) $productId, $productClass)
+                ?? app(ProductDiscountService::class)->calculateFinalPrice((int) $basePrice, $hookContext));
         $regularPrice = (int) ($hookContext['regular_price'] ?? $basePrice);
 
         if ($finalPrice >= $regularPrice) {
@@ -84,6 +92,10 @@ class InfluencerProductService
             'regular_price' => $regularPrice,
             'message_key' => self::MESSAGE_KEY,
         ];
+
+        if ($hasCap) {
+            $data['influencer']['max_units'] = (int) $campaign->max_units_per_order;
+        }
 
         return $data;
     }
