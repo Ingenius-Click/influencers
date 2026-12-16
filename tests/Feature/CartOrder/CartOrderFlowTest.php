@@ -356,6 +356,23 @@ class CartOrderFlowTest extends TestCase
         $this->assertSame(0, InfluencerOrderAttribution::query()->count());
     }
 
+    /** REQ-009: a code whose influencer is soft-deleted is rejected (422). */
+    public function test_manual_invoice_rejects_code_of_deleted_influencer(): void
+    {
+        $user = new TestUser(['id' => 1, 'name' => 'Admin', 'email' => 'a@a.test']);
+        $user->permissions = [\Ingenius\Orders\Constants\InvoicePermissions::INVOICE_CREATE_MANUAL];
+        $this->actingAs($user, 'sanctum');
+        Influencer::query()->whereKey($this->code->influencer_id)->first()->delete();
+
+        $this->postJson('/api/invoices/manual', [
+            'customer_name' => 'Eva', 'customer_email' => 'eva@example.com', 'payment_date' => now()->toDateString(),
+            'products' => [['productible_id' => $this->target, 'quantity' => 1]],
+            'influencer_code_id' => $this->code->id,
+        ])->assertStatus(422)->assertJsonValidationErrors('influencer_code_id');
+
+        $this->assertSame(0, Order::query()->count());
+    }
+
     /** A failing order transaction leaves no attribution behind. */
     public function test_failed_transaction_leaves_no_attribution(): void
     {

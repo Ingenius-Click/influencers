@@ -14,8 +14,10 @@ use Illuminate\Support\Facades\DB;
  *
  * Amounts are orders.total_amount: integer cents in the order's base currency
  * (orders.current_base_currency, OrderAmountTrait::getBaseTotalAmountInCentsAttribute).
- * Rows are also grouped by that currency, so amounts in different currencies are never summed.
- * The date range is applied on orders.created_at (whole days, both ends inclusive).
+ * Rows are also grouped by that currency: one row per influencer, campaign AND currency,
+ * so amounts in different currencies are never summed.
+ * The date range is applied on orders.created_at, whole days (both ends inclusive) in the
+ * application timezone (config app.timezone), which is the one orders.created_at is stored in.
  * A single aggregate query (no N+1).
  */
 class InfluencerReportService
@@ -35,18 +37,19 @@ class InfluencerReportService
         ];
         $bindings = [];
 
-        foreach ([...self::BUCKETS, 'other' => null, 'total' => null] as $bucket => $statuses) {
-            if ($bucket === 'total') {
-                $condition = '1 = 1';
-            } else {
-                $list = $statuses ?? $known;
-                $condition = 'o.status ' . ($statuses === null ? 'NOT IN' : 'IN') . ' (' . implode(',', array_fill(0, count($list), '?')) . ')';
-            }
+        // Each bucket: [SQL condition, its bindings]. Bindings are added next to the
+        // placeholder they fill, once per metric, so they always stay in step.
+        $conditions = ['total' => ['1 = 1', []]];
+        foreach (self::BUCKETS as $bucket => $statuses) {
+            $conditions[$bucket] = ['o.status IN (' . $this->placeholders($statuses) . ')', $statuses];
+        }
+        $conditions['other'] = ['o.status NOT IN (' . $this->placeholders($known) . ')', $known];
+
+        foreach (['sales', 'pending', 'cancelled', 'other', 'total'] as $bucket) {
+            [$condition, $statusBindings] = $conditions[$bucket];
             foreach (['orders' => '1', 'units' => 'a.units', 'amount_cents' => 'o.total_amount'] as $metric => $expr) {
                 $selects[] = "SUM(CASE WHEN {$condition} THEN {$expr} ELSE 0 END) as {$bucket}_{$metric}";
-                if ($bucket !== 'total') {
-                    array_push($bindings, ...($statuses ?? $known));
-                }
+                array_push($bindings, ...$statusBindings);
             }
         }
 
@@ -70,5 +73,10 @@ class InfluencerReportService
 
                 return $row;
             });
+    }
+
+    protected function placeholders(array $values): string
+    {
+        return implode(', ', array_fill(0, count($values), '?'));
     }
 }

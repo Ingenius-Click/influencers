@@ -136,6 +136,37 @@ class InfluencerReportTest extends TestCase
         }
     }
 
+    /** Formula injection: text columns are written as text, never as formulas. */
+    public function test_export_neutralizes_formulas(): void
+    {
+        $this->influencer->update(['alias' => '=HYPERLINK("http://x","y")', 'name' => '+1+1']);
+        $this->seedOrders();
+        $this->actingWith(['influencers.report.view']);
+
+        $response = $this->get('/api/influencers/report/export?from=2026-12-01&to=2026-12-31')->assertOk();
+        $path = tempnam(sys_get_temp_dir(), 'irx') . '.xlsx';
+        file_put_contents($path, $response->streamedContent());
+
+        $reader = new Reader();
+        $reader->open($path);
+        $cells = [];
+        foreach ($reader->getSheetIterator() as $sheet) {
+            foreach ($sheet->getRowIterator() as $i => $row) {
+                if ($i === 2) {
+                    $cells = $row->getCells();
+                }
+            }
+            break;
+        }
+        $reader->close();
+        @unlink($path);
+
+        $this->assertInstanceOf(\OpenSpout\Common\Entity\Cell\StringCell::class, $cells[0]);
+        $this->assertSame('\'=HYPERLINK("http://x","y")', $cells[0]->getValue());
+        $this->assertInstanceOf(\OpenSpout\Common\Entity\Cell\StringCell::class, $cells[1]);
+        $this->assertSame("'+1+1", $cells[1]->getValue());
+    }
+
     public function test_report_forbidden_without_permission(): void
     {
         $this->actingWith(['influencers.view']);

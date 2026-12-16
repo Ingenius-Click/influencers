@@ -146,6 +146,31 @@ class SendCodeTest extends TestCase
         $this->assertStringContainsString('Ana', $html);
     }
 
+    /** Admin recipients: the admin view exists and renders. */
+    public function test_admin_email_renders(): void
+    {
+        $event = new InfluencerCodeAssignedEvent($this->code);
+        $admin = new Recipient(name: null, email: 'admin@example.com', isCustomer: false);
+        $mail = new EventNotificationMailable($event, [
+            'recipient' => $admin,
+            'notification_data' => (new InfluencerRecipientResolver())->getNotificationData($event),
+        ]);
+
+        $html = $mail->render();
+        $this->assertStringContainsString('ANANAV', $html);
+        $this->assertStringContainsString('@ana', $html);
+        $this->assertStringContainsString('Navidad', $html);
+    }
+
+    /** 409 only looks at the email channel configuration. */
+    public function test_send_409_when_only_non_email_channel_enabled(): void
+    {
+        NotificationConfiguration::create(['event_key' => InfluencerCodeAssignedEvent::KEY, 'event_name' => 'x', 'channel' => 'sms', 'is_enabled' => true]);
+        $this->actingWith(['influencers.codes.send']);
+
+        $this->postJson("/api/influencers/codes/{$this->code->id}/send")->assertStatus(409);
+    }
+
     /** REQ-009 selector: only usable codes (code, influencer and campaign active). */
     public function test_actives_lists_only_usable_codes(): void
     {

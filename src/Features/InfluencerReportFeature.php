@@ -13,7 +13,7 @@ class InfluencerReportFeature implements FeatureInterface
 
     public function getName(): string
     {
-        return __('Influencer report');
+        return __('influencers::messages.features.influencer_report');
     }
 
     public function getGroup(): string

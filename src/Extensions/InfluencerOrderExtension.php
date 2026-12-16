@@ -35,7 +35,9 @@ class InfluencerOrderExtension extends BaseOrderExtension
             return [];
         }
 
-        return ['influencer_code_id' => ['nullable', 'integer', 'exists:influencer_codes,id']];
+        // The code's influencer must not be soft-deleted.
+        return ['influencer_code_id' => ['nullable', 'integer', \Illuminate\Validation\Rule::exists('influencer_codes', 'id')
+            ->whereIn('influencer_id', fn ($q) => $q->select('id')->from('influencers')->whereNull('deleted_at'))]];
     }
 
     public function processOrder(Order $order, array $validatedData, array &$context): array

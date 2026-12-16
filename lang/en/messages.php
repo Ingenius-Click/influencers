@@ -28,6 +28,9 @@ return [
     'code_deleted' => 'Code deleted',
     'code_resolved' => 'Code resolved',
     'code_suggested' => 'Code suggested',
+    'features' => [
+        'influencer_report' => 'Influencer report',
+    ],
     'report_fetched' => 'Report fetched',
     'active_codes_fetched' => 'Active codes fetched',
     'code_sent' => 'Code sent to the influencer',
@@ -36,6 +39,7 @@ return [
         'no_email' => 'The influencer has no email.',
     ],
     'email' => [
+        'admin_sent' => 'Code :code was sent to @:alias for the :campaign campaign.',
         'code_assigned_label' => 'Influencer code assigned',
         'code_assigned_description' => 'Sent to the influencer with their code and campaign',
         'greeting' => 'Hello :name,',

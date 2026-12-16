@@ -134,6 +134,7 @@ class InfluencerCodeController extends Controller
 
         $enabled = NotificationConfiguration::query()
             ->where('event_key', InfluencerCodeAssignedEvent::KEY)
+            ->where('channel', 'email')
             ->where('is_enabled', true)
             ->exists();
 
