@@ -25,7 +25,6 @@ Route::middleware(['api', 'tenant.user'])
 
                 Route::post('{influencer}/codes', [InfluencerCodeController::class, 'store']);
                 Route::put('{influencer}/codes/{code}', [InfluencerCodeController::class, 'update']);
-                Route::patch('{influencer}/codes/{code}', [InfluencerCodeController::class, 'update']);
                 Route::delete('{influencer}/codes/{code}', [InfluencerCodeController::class, 'destroy']);
             });
 

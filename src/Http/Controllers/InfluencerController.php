@@ -3,9 +3,11 @@
 namespace Ingenius\Influencers\Http\Controllers;
 
 use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Response;
+use Illuminate\Validation\ValidationException;
 use Ingenius\Auth\Helpers\AuthHelper;
 use Ingenius\Core\Http\Controllers\Controller;
 use Ingenius\Discounts\Models\DiscountCampaign;
@@ -28,7 +30,7 @@ class InfluencerController extends Controller
                 ->where('name', 'like', "%{$search}%")
                 ->orWhere('alias', 'like', "%{$search}%")))
             ->orderByDesc('id')
-            ->paginate((int) $request->query('per_page', 15));
+            ->paginate(min(max((int) $request->query('per_page', 15), 1), 100));
 
         return Response::api(
             message: __('influencers::messages.influencers_fetched'),
@@ -41,7 +43,11 @@ class InfluencerController extends Controller
         $this->authorizeForUser(AuthHelper::getUser(), 'create', Influencer::class);
 
         $data = $request->validated();
-        $influencer = Influencer::create(collect($data)->except('campaign_id')->all());
+        try {
+            $influencer = Influencer::create(collect($data)->except('campaign_id')->all());
+        } catch (UniqueConstraintViolationException) {
+            throw ValidationException::withMessages(['alias' => __('validation.unique', ['attribute' => 'alias'])]);
+        }
 
         // The suggested code is not saved until the admin confirms it via POST codes.
         $params = [];
@@ -71,7 +77,11 @@ class InfluencerController extends Controller
     {
         $this->authorizeForUser(AuthHelper::getUser(), 'update', $influencer);
 
-        $influencer->update(collect($request->validated())->except('campaign_id')->all());
+        try {
+            $influencer->update(collect($request->validated())->except('campaign_id')->all());
+        } catch (UniqueConstraintViolationException) {
+            throw ValidationException::withMessages(['alias' => __('validation.unique', ['attribute' => 'alias'])]);
+        }
 
         return Response::api(
             message: __('influencers::messages.influencer_updated'),

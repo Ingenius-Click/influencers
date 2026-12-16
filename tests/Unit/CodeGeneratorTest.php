@@ -32,4 +32,19 @@ class CodeGeneratorTest extends TestCase
         $code = app(CodeGenerator::class)->suggest('@x', $this->makeCampaign(['name' => '!']));
         $this->assertSame([], app(CodeValidator::class)->validate($code));
     }
+
+    public function test_throws_when_no_valid_code_can_be_found(): void
+    {
+        $this->app->instance(CodeValidator::class, new class extends CodeValidator {
+            public function validate(string $code, ?int $ignoreId = null): array
+            {
+                return ['always invalid'];
+            }
+        });
+
+        $this->expectException(\RuntimeException::class);
+        $this->expectExceptionMessage('Could not generate');
+
+        app(CodeGenerator::class)->suggest('ana', $this->makeCampaign());
+    }
 }

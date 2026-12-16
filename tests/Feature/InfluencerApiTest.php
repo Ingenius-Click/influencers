@@ -2,7 +2,9 @@
 
 namespace Ingenius\Influencers\Tests\Feature;
 
+use Illuminate\Support\Facades\DB;
 use Ingenius\Influencers\Models\Influencer;
+use Ingenius\Influencers\Models\InfluencerCode;
 use Ingenius\Influencers\Tests\Support\TestUser;
 use Ingenius\Influencers\Tests\TestCase;
 
@@ -105,5 +107,93 @@ class InfluencerApiTest extends TestCase
 
         $this->deleteJson("/api/influencers/{$influencer->id}")->assertStatus(200);
         $this->assertSoftDeleted('influencers', ['id' => $influencer->id]);
+    }
+
+    public function test_code_endpoints_forbidden_without_permission(): void
+    {
+        $campaign = $this->makeCampaign();
+        $influencer = Influencer::create(['name' => 'Ana', 'alias' => 'ana', 'status' => 'active']);
+        $code = $influencer->codes()->create(['campaign_id' => $campaign->id, 'code' => 'ANANAV']);
+        $this->actingWith([]);
+
+        $this->getJson("/api/influencers/codes/suggest?alias=ana&campaign_id={$campaign->id}")->assertStatus(403);
+        $this->putJson("/api/influencers/{$influencer->id}/codes/{$code->id}", ['code' => 'ANA26'])->assertStatus(403);
+        $this->deleteJson("/api/influencers/{$influencer->id}/codes/{$code->id}")->assertStatus(403);
+        $this->assertDatabaseHas('influencer_codes', ['id' => $code->id, 'code' => 'ANANAV']);
+    }
+
+    public function test_patch_code_route_is_not_exposed(): void
+    {
+        $campaign = $this->makeCampaign();
+        $influencer = Influencer::create(['name' => 'Ana', 'alias' => 'ana', 'status' => 'active']);
+        $code = $influencer->codes()->create(['campaign_id' => $campaign->id, 'code' => 'ANANAV']);
+        $this->actingWith($this->allPermissions());
+
+        $this->patchJson("/api/influencers/{$influencer->id}/codes/{$code->id}", ['code' => 'ANA26'])->assertStatus(405);
+    }
+
+    public function test_index_per_page_is_clamped(): void
+    {
+        $this->actingWith($this->allPermissions());
+
+        $this->getJson('/api/influencers?per_page=1000')->assertStatus(200)->assertJsonPath('data.meta.per_page', 100);
+        $this->getJson('/api/influencers?per_page=0')->assertStatus(200)->assertJsonPath('data.meta.per_page', 1);
+    }
+
+    public function test_store_code_unique_race_returns_422(): void
+    {
+        $campaign = $this->makeCampaign();
+        $other = $this->makeCampaign(['name' => 'Otra']);
+        $influencer = Influencer::create(['name' => 'Ana', 'alias' => 'ana', 'status' => 'active']);
+        $rival = Influencer::create(['name' => 'Bea', 'alias' => 'bea', 'status' => 'active']);
+        $this->actingWith($this->allPermissions());
+
+        // Another request saves the same code after validation passed, right before our insert.
+        InfluencerCode::creating(function (InfluencerCode $code) use ($rival, $other) {
+            if ($code->influencer_id !== $rival->id) {
+                DB::table('influencer_codes')->insert([
+                    'influencer_id' => $rival->id, 'campaign_id' => $other->id, 'code' => $code->code,
+                    'status' => 'active', 'created_at' => now(), 'updated_at' => now(),
+                ]);
+            }
+        });
+
+        $this->postJson("/api/influencers/{$influencer->id}/codes", ['campaign_id' => $campaign->id, 'code' => 'ANANAV'])
+            ->assertStatus(422)->assertJsonValidationErrors('code');
+    }
+
+    public function test_update_code_unique_race_returns_422(): void
+    {
+        $campaign = $this->makeCampaign();
+        $other = $this->makeCampaign(['name' => 'Otra']);
+        $influencer = Influencer::create(['name' => 'Ana', 'alias' => 'ana', 'status' => 'active']);
+        $rival = Influencer::create(['name' => 'Bea', 'alias' => 'bea', 'status' => 'active']);
+        $code = $influencer->codes()->create(['campaign_id' => $campaign->id, 'code' => 'ANANAV']);
+        $this->actingWith($this->allPermissions());
+
+        InfluencerCode::updating(function (InfluencerCode $model) use ($rival, $other) {
+            DB::table('influencer_codes')->insert([
+                'influencer_id' => $rival->id, 'campaign_id' => $other->id, 'code' => $model->code,
+                'status' => 'active', 'created_at' => now(), 'updated_at' => now(),
+            ]);
+        });
+
+        $this->putJson("/api/influencers/{$influencer->id}/codes/{$code->id}", ['code' => 'ANA26'])
+            ->assertStatus(422)->assertJsonValidationErrors('code');
+    }
+
+    public function test_store_influencer_alias_race_returns_422(): void
+    {
+        $this->actingWith($this->allPermissions());
+
+        Influencer::creating(function (Influencer $influencer) {
+            DB::table('influencers')->insert([
+                'name' => 'Rival', 'alias' => $influencer->alias, 'status' => 'active',
+                'created_at' => now(), 'updated_at' => now(),
+            ]);
+        });
+
+        $this->postJson('/api/influencers', ['name' => 'Ana', 'alias' => 'ana'])
+            ->assertStatus(422)->assertJsonValidationErrors('alias');
     }
 }

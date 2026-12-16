@@ -3,8 +3,10 @@
 namespace Ingenius\Influencers\Http\Controllers;
 
 use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Facades\Response;
+use Illuminate\Validation\ValidationException;
 use Ingenius\Auth\Helpers\AuthHelper;
 use Ingenius\Core\Http\Controllers\Controller;
 use Ingenius\Discounts\Models\DiscountCampaign;
@@ -23,7 +25,7 @@ class InfluencerCodeController extends Controller
     {
         $this->authorizeForUser(AuthHelper::getUser(), 'update', $influencer);
 
-        $code = $influencer->codes()->create($request->validated());
+        $code = $this->persist(fn () => $influencer->codes()->create($request->validated()));
 
         return Response::api(
             message: __('influencers::messages.code_created'),
@@ -37,7 +39,7 @@ class InfluencerCodeController extends Controller
         $this->authorizeForUser(AuthHelper::getUser(), 'update', $influencer);
         abort_unless($code->influencer_id === $influencer->id, 404);
 
-        $code->update($request->validated());
+        $this->persist(fn () => $code->update($request->validated()));
 
         return Response::api(
             message: __('influencers::messages.code_updated'),
@@ -54,6 +56,25 @@ class InfluencerCodeController extends Controller
         $code->delete();
 
         return Response::api(message: __('influencers::messages.code_deleted'));
+    }
+
+    /**
+     * Turns a unique-index race (validated, then taken by a concurrent request) into a 422.
+     */
+    protected function persist(callable $callback): mixed
+    {
+        try {
+            return $callback();
+        } catch (UniqueConstraintViolationException $e) {
+            // sqlite: "influencer_codes.code"; mysql/pgsql: index "influencer_codes_code_unique".
+            $message = $e->getMessage();
+            $field = str_contains($message, 'influencer_codes.code') || str_contains($message, 'influencer_codes_code_unique')
+                ? 'code'
+                : 'campaign_id';
+            throw ValidationException::withMessages([$field => $field === 'code'
+                ? __('influencers::messages.code.taken')
+                : __('influencers::messages.code.campaign_taken')]);
+        }
     }
 
     public function suggest(SuggestCodeRequest $request, CodeGenerator $generator): JsonResponse

@@ -15,7 +15,7 @@ class InfluencerCode extends Model
 
     protected function code(): Attribute
     {
-        return Attribute::make(set: fn (?string $value) => $value === null ? null : strtoupper($value));
+        return Attribute::make(set: fn (?string $value) => $value === null ? null : strtoupper(trim($value)));
     }
 
     public function influencer(): BelongsTo

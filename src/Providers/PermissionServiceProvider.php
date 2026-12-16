@@ -29,7 +29,7 @@ class PermissionServiceProvider extends ServiceProvider
             InfluencerPolicy::EDIT => ['Edit influencers', 'edit_influencers'],
             InfluencerPolicy::DELETE => ['Delete influencers', 'delete_influencers'],
             InfluencerPolicy::REPORT_VIEW => ['View influencer report', 'view_influencer_report'],
-            InfluencerPolicy::CODES_SEND => ['Send influencer codes', 'send_influencer_codes'],
+            InfluencerPolicy::CODES_SEND => ['Send codes to influencers', 'send_influencer_codes'],
         ];
 
         foreach ($permissions as $name => [$description, $key]) {

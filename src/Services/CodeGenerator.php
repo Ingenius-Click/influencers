@@ -4,9 +4,12 @@ namespace Ingenius\Influencers\Services;
 
 use Illuminate\Support\Str;
 use Ingenius\Discounts\Models\DiscountCampaign;
+use RuntimeException;
 
 class CodeGenerator
 {
+    protected const RANDOM_ATTEMPTS = 50;
+
     public function __construct(protected CodeValidator $validator)
     {
     }
@@ -25,11 +28,15 @@ class CodeGenerator
             }
         }
 
-        do {
+        for ($attempt = 0; $attempt < self::RANDOM_ATTEMPTS; $attempt++) {
             $candidate = strtoupper(Str::random(6));
-        } while (! $this->isValid($candidate));
 
-        return $candidate;
+            if ($this->isValid($candidate)) {
+                return $candidate;
+            }
+        }
+
+        throw new RuntimeException("Could not generate a valid influencer code for alias [{$alias}] after " . self::RANDOM_ATTEMPTS . ' random attempts.');
     }
 
     protected function candidates(string $base): iterable

@@ -41,6 +41,11 @@ class CodeValidatorTest extends TestCase
         $this->assertSame('ANAV1', DB::table('influencer_codes')->value('code'));
     }
 
+    public function test_code_is_trimmed_and_uppercased(): void
+    {
+        $this->assertSame('ANA1', $this->makeCode(' ana1 ')->fresh()->code);
+    }
+
     public function test_rejects_duplicate_and_ignores_itself(): void
     {
         $code = $this->makeCode('ANAV1');
