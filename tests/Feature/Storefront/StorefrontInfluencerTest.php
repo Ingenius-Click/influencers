@@ -322,4 +322,74 @@ class StorefrontInfluencerTest extends TestCase
         $context->setRequest('ANANAV', \Ingenius\Influencers\Context\InfluencerContext::SCOPE_DETAIL);
         $this->assertSame('|ic:ANANAV', $service->priceCacheSuffix(''));
     }
+
+    /** Queries run by the influencer hooks for a listing of $n target products (with one variant each). */
+    private function hookQueriesFor(int $n): int
+    {
+        $this->retarget(['discount_type' => 'promotional_price', 'discount_value' => 0], [
+            ['targetable_type' => Category::class, 'targetable_id' => $this->category->id, 'metadata' => $this->promo(7000)],
+        ]);
+        $ids = [];
+        for ($i = 0; $i < $n; $i++) {
+            $id = $this->product("P{$n}x{$i}", "SKU{$n}X{$i}");
+            DB::table('products_categories')->insert(['product_id' => $id, 'category_id' => $this->category->id]);
+            \Ingenius\Products\Models\ProductVariant::create(['product_id' => $id, 'sku' => "V{$n}X{$i}", 'handle_stock' => false]);
+            $ids[] = $id;
+        }
+
+        $this->app->forgetScopedInstances();
+        app(\Ingenius\Influencers\Context\InfluencerContext::class)->setRequest('ANANAV', \Ingenius\Influencers\Context\InfluencerContext::SCOPE_LISTING);
+        $service = app(\Ingenius\Influencers\Services\InfluencerProductService::class);
+        app(\Ingenius\Influencers\Context\InfluencerContext::class)->codeModel(); // code lookup is not per product
+
+        // The listing warms the price cache in bulk before building the cards (StorefrontController::products).
+        app(\Ingenius\Products\Services\ProductPriceCacheService::class)->warmBulkPrices(Product::whereIn('id', $ids)->get()->all());
+
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+        $service->filterQuery(Product::query());
+        foreach ($ids as $id) {
+            $data = $service->extendProductArray([], ['product_id' => $id, 'product_class' => Product::class, 'base_price' => 10000, 'regular_price' => 10000]);
+            $this->assertSame(7000, $data['influencer']['price'] ?? null);
+        }
+        $influencerQueries = count(DB::getQueryLog());
+        DB::disableQueryLog();
+
+        return $influencerQueries;
+    }
+
+    public function test_hook_queries_do_not_grow_with_listing_size(): void
+    {
+        $five = $this->hookQueriesFor(5);
+        $twenty = $this->hookQueriesFor(20);
+
+        fwrite(STDERR, "\n[queries] 5 products: {$five} · 20 products: {$twenty}\n");
+        $this->assertSame($five, $twenty);
+    }
+
+    public function test_promo_target_for_every_product_only_counts_products_above_promo(): void
+    {
+        $cheap = Product::create([
+            'name' => 'Chapa', 'sku' => 'CHA1', 'slug' => 'cha1', 'regular_price' => 500, 'sale_price' => 500,
+            'visible' => true, 'handle_stock' => false, 'short_description' => 'x', 'description' => 'x', 'unit_of_measurement' => 'unit',
+        ])->id;
+        $this->retarget(['discount_type' => 'promotional_price', 'discount_value' => 0], [
+            ['targetable_type' => Product::class, 'targetable_id' => null, 'metadata' => $this->promo(1000)],
+            ['targetable_type' => Product::class, 'targetable_id' => $this->other, 'target_action' => 'excludes'],
+        ]);
+
+        $this->assertSame([$this->target, $this->inCategory], $this->filtered());
+        $this->assertNotContains($cheap, $this->filtered());
+    }
+
+    public function test_variations_of_detail_carry_the_influencer_price(): void
+    {
+        $variant = \Ingenius\Products\Models\ProductVariant::create(['product_id' => $this->target, 'sku' => 'GOR1-V', 'handle_stock' => false]);
+
+        $with = collect($this->getJson("/api/shop/products/{$this->target}/variations", ['X-Influencer-Code' => 'ANANAV'])->assertOk()->json('data'));
+        $without = collect($this->getJson("/api/shop/products/{$this->target}/variations")->assertOk()->json('data'));
+
+        $this->assertSame(8000, $with->firstWhere('id', $variant->id)['sale_price']);
+        $this->assertSame(10000, $without->firstWhere('id', $variant->id)['sale_price']);
+    }
 }

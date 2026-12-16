@@ -4,6 +4,7 @@ namespace Ingenius\Influencers\Services;
 
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
+use Ingenius\Influencers\Context\InfluencerContext;
 use Ingenius\Influencers\Models\InfluencerCode;
 
 /**
@@ -26,7 +27,7 @@ class CodeValidator
      */
     public function validate(string $code, ?int $ignoreId = null): array
     {
-        $code = strtoupper(trim($code));
+        $code = (string) InfluencerContext::normalize($code);
 
         if (! preg_match(self::FORMAT, $code)) {
             return [__('influencers::messages.code.format')];

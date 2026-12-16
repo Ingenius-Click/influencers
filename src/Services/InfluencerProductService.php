@@ -10,6 +10,7 @@ use Ingenius\Discounts\Models\DiscountCampaign;
 use Ingenius\Discounts\Services\DiscountApplicatorFactory;
 use Ingenius\Discounts\Services\ProductDiscountService;
 use Ingenius\Influencers\Context\InfluencerContext;
+use Ingenius\Products\Services\ProductPriceCacheService;
 
 /**
  * Hook handlers that expose the influencer campaign to the storefront
@@ -60,14 +61,16 @@ class InfluencerProductService
         }
 
         $basePrice = (int) $basePrice;
-        $saved = $this->campaignSavings($codeModel->campaign, [$this->item((int) $productId, $productClass, $basePrice)]);
+        $saved = $this->savingsFor($codeModel->campaign, (int) $productId, $productClass, $basePrice);
 
-        if (($saved[(int) $productId] ?? 0) <= 0) {
+        if ($saved <= 0) {
             return $data;
         }
 
-        $campaignPrice = $basePrice - $saved[(int) $productId];
-        $finalPrice = app(ProductDiscountService::class)->calculateFinalPrice($basePrice, $hookContext);
+        $campaignPrice = $basePrice - $saved;
+        // Listings warm the price cache in bulk (one query set); detail falls back to discounts.
+        $finalPrice = app(ProductPriceCacheService::class)->getFinalPrice((int) $productId, $productClass)
+            ?? app(ProductDiscountService::class)->calculateFinalPrice($basePrice, $hookContext);
         $regularPrice = (int) ($hookContext['regular_price'] ?? $basePrice);
 
         // Only state a price discounts will really charge.
@@ -93,31 +96,63 @@ class InfluencerProductService
         return $code === null ? $suffix : $suffix . '|ic:' . $code;
     }
 
-    public function isTarget(DiscountCampaign $campaign, int $productId): bool
-    {
-        $ids = $this->targetProductIds($campaign);
-
-        return $ids === null || in_array($productId, $ids, true);
-    }
-
     /**
-     * Single resolution of "products this campaign discounts" (listing filter):
-     * the candidates come from the targets and the REAL discounts applicator
-     * decides; a product is a target only if it gets amountSaved > 0.
-     * null = every product (percentage/fixed campaign without apply_to targets).
+     * Products this campaign discounts (listing filter). null = every product
+     * (percentage/fixed campaign without apply_to targets).
      *
      * @return int[]|null
      */
     public function targetProductIds(DiscountCampaign $campaign): ?array
+    {
+        $savings = $this->targetSavings($campaign);
+
+        return $savings === null ? null : array_keys(array_filter($savings, fn ($amount) => $amount > 0));
+    }
+
+    /**
+     * Saving of the campaign for one product, reusing the per-request map built by
+     * targetSavings() (no applicator call per card).
+     */
+    protected function savingsFor(DiscountCampaign $campaign, int $productId, string $productClass, int $basePrice): int
+    {
+        if ($productClass !== config('discounts.product_model')) {
+            return 0;
+        }
+
+        $savings = $this->targetSavings($campaign);
+
+        if ($savings !== null) {
+            return $savings[$productId] ?? 0;
+        }
+
+        // Campaign for every product: one in-memory apply for this product.
+        return $this->campaignSavings($campaign, [$this->item($productId, $productClass, $basePrice)])[$productId] ?? 0;
+    }
+
+    /**
+     * Single resolution of "products this campaign discounts", memoized per request:
+     * candidates come from the apply_to targets (one query per target kind, variants
+     * eager loaded) and ONE call to the real discounts applicator over all of them
+     * decides; a product counts only with amountSaved > 0.
+     *
+     * Worst case (promotional_price target for every product): the candidates are
+     * pre-filtered in SQL to products whose price, or any variant price, is above the
+     * lowest promo price; the others can never get a saving. The applicator still
+     * has the last word (excludes, per-target prices).
+     *
+     * @return array<int, int>|null product id => saving; null = every product
+     */
+    protected function targetSavings(DiscountCampaign $campaign): ?array
     {
         if (array_key_exists($campaign->id, $this->targetsCache)) {
             return $this->targetsCache[$campaign->id];
         }
 
         $productModel = config('discounts.product_model');
+        $isPromo = $campaign->discount_type === DiscountType::PROMOTIONAL_PRICE->value;
         $applyTo = $campaign->targets->where('target_action', TargetAction::APPLY_TO->value);
 
-        if ($campaign->discount_type === DiscountType::PROMOTIONAL_PRICE->value) {
+        if ($isPromo) {
             // Without a promo price a target gives nothing; without targets, no product.
             $applyTo = $applyTo->filter(fn ($t) => isset($t->metadata['promo_price_cents']));
             if ($applyTo->isEmpty()) {
@@ -129,24 +164,34 @@ class InfluencerProductService
 
         $candidates = $this->candidateProductIds($applyTo);
 
-        if ($candidates === null) {
-            if ($campaign->discount_type !== DiscountType::PROMOTIONAL_PRICE->value) {
-                return $this->targetsCache[$campaign->id] = null;
-            }
-            $candidates = $productModel::query()->pluck('id')->map(fn ($id) => (int) $id)->all();
+        if ($candidates === null && ! $isPromo) {
+            return $this->targetsCache[$campaign->id] = null;
         }
 
+        $query = $productModel::query();
+        if ($candidates !== null) {
+            $query->whereIn('id', $candidates);
+        } else {
+            $minPromo = (int) $applyTo->min(fn ($t) => (int) $t->metadata['promo_price_cents']);
+            $query->where(function ($q) use ($minPromo, $productModel) {
+                $q->where('sale_price', '>', $minPromo);
+                if (method_exists($productModel, 'variants')) {
+                    $q->orWhereHas('variants', fn ($v) => $v->where(fn ($p) => $p->whereNull('sale_price')->orWhere('sale_price', '>', $minPromo)));
+                }
+            });
+        }
+
+        $hasVariants = method_exists($productModel, 'variants');
         $items = [];
-        foreach ($productModel::query()->whereIn('id', $candidates)->get() as $product) {
+        foreach ($query->when($hasVariants, fn ($q) => $q->with('variants'))->get() as $product) {
             $items[] = $this->item((int) $product->id, $productModel, $this->priceOf($product));
-            foreach ($this->variantsOf($product) as $variant) {
+            foreach ($hasVariants ? $product->variants : [] as $variant) {
+                $variant->setRelation('product', $product);
                 $items[] = $this->item((int) $variant->id, get_class($variant), $this->priceOf($variant), (int) $product->id);
             }
         }
 
-        $saved = $this->campaignSavings($campaign, $items);
-
-        return $this->targetsCache[$campaign->id] = array_values(array_keys(array_filter($saved, fn ($amount) => $amount > 0)));
+        return $this->targetsCache[$campaign->id] = $this->campaignSavings($campaign, $items);
     }
 
     /** Product ids named by apply_to targets; null = every product. */
@@ -156,6 +201,7 @@ class InfluencerProductService
         $categoryModel = config('discounts.category_model');
         $variantModel = config('discounts.variant_model');
         $ids = [];
+        $variantIds = [];
 
         foreach ($targets as $target) {
             if ($target->targetable_type === $productModel) {
@@ -167,10 +213,7 @@ class InfluencerProductService
                 if ($target->targetable_id === null) {
                     return null;
                 }
-                $parent = $variantModel::query()->whereKey($target->targetable_id)->value('product_id');
-                if ($parent) {
-                    $ids[] = (int) $parent;
-                }
+                $variantIds[] = $target->targetable_id;
             } elseif ($target->targetable_type === $categoryModel && $target->targetable_id !== null) {
                 $query = $productModel::query();
                 if (method_exists($productModel, 'categories')) {
@@ -180,6 +223,10 @@ class InfluencerProductService
                 }
                 array_push($ids, ...$query->pluck('id')->map(fn ($id) => (int) $id)->all());
             }
+        }
+
+        if (! empty($variantIds)) {
+            array_push($ids, ...$variantModel::query()->whereIn('id', $variantIds)->pluck('product_id')->map(fn ($id) => (int) $id)->all());
         }
 
         return array_values(array_unique($ids));
@@ -237,8 +284,4 @@ class InfluencerProductService
         return (int) (method_exists($productible, 'getEffectiveSalePrice') ? $productible->getEffectiveSalePrice() : $productible->sale_price);
     }
 
-    protected function variantsOf($product): iterable
-    {
-        return method_exists($product, 'variants') ? $product->variants()->get() : [];
-    }
 }

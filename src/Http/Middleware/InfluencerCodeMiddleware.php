@@ -17,9 +17,11 @@ class InfluencerCodeMiddleware
 {
     public const HEADER = 'X-Influencer-Code';
 
-    public const DETAIL_URI = 'api/shop/products/{productible_id}';
+    /** Product detail and its variations (they carry prices); attributes do not. */
+    public const DETAIL_PATTERN = '#^api/shop/products/[^/]+(/variations)?$#';
 
-    public const CART_PATHS = ['api/cart', 'api/cart/*', 'api/small-cart', 'api/orders', 'api/orders/*', 'api/checkout', 'api/checkout/*'];
+    /** Purchase routes only (shopcart and orders routes/tenant.php); admin order routes excluded. */
+    public const CART_PATHS = ['api/cart', 'api/cart/*', 'api/small-cart', 'api/checkout/*'];
 
     public function __construct(
         protected InfluencerContext $context
@@ -46,11 +48,12 @@ class InfluencerCodeMiddleware
             return $header !== null && $filter === $header ? InfluencerContext::SCOPE_LISTING : InfluencerContext::SCOPE_NONE;
         }
 
-        if ($request->route()?->uri() === self::DETAIL_URI) {
+        if (preg_match(self::DETAIL_PATTERN, $request->path())) {
             return InfluencerContext::SCOPE_DETAIL;
         }
 
-        if ($request->is(...self::CART_PATHS)) {
+        // POST api/orders = create the order (checkout).
+        if ($request->is(...self::CART_PATHS) || ($request->isMethod('POST') && $request->is('api/orders'))) {
             return InfluencerContext::SCOPE_CART;
         }
 
