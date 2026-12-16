@@ -3,6 +3,7 @@
 namespace Ingenius\Influencers\Policies;
 
 use Ingenius\Influencers\Models\Influencer;
+use Ingenius\Orders\Constants\InvoicePermissions;
 
 /**
  * Permission names follow CONTRATOS §4.
@@ -44,6 +45,12 @@ class InfluencerPolicy
     public function viewReport($user): bool
     {
         return $this->allows($user, self::REPORT_VIEW);
+    }
+
+    /** Manual invoice code selector (README §10): influencers.view OR invoices.create-manual. */
+    public function selectCode($user): bool
+    {
+        return $this->allows($user, self::VIEW) || $this->allows($user, InvoicePermissions::INVOICE_CREATE_MANUAL);
     }
 
     public function sendCode($user): bool

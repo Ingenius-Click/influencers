@@ -27,12 +27,15 @@ Route::middleware(['api', 'tenant.user'])
                 Route::get('report/export', [InfluencerReportController::class, 'export']);
             });
 
+        // Manual invoice selector (REQ-009): gated by influencer-codes, not manage-influencers (README §10).
+        Route::get('influencers/codes/actives', [InfluencerCodeController::class, 'actives'])
+            ->middleware('tenant.has.feature:influencer-codes');
+
         Route::prefix('influencers')
             ->middleware('tenant.has.feature:manage-influencers')
             ->group(function () {
                 // Declared before the resource so "codes" is not taken as an {influencer} id.
                 Route::get('codes/suggest', [InfluencerCodeController::class, 'suggest']);
-                Route::get('codes/actives', [InfluencerCodeController::class, 'actives']);
                 Route::post('codes/{code}/send', [InfluencerCodeController::class, 'send']);
 
                 Route::post('{influencer}/codes', [InfluencerCodeController::class, 'store']);

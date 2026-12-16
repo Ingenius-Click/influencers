@@ -171,6 +171,30 @@ class SendCodeTest extends TestCase
         $this->postJson("/api/influencers/codes/{$this->code->id}/send")->assertStatus(409);
     }
 
+    /** REQ-009 selector: invoices.create-manual alone is enough; neither permission → 403. */
+    public function test_actives_allowed_with_manual_invoice_permission(): void
+    {
+        $this->actingWith(['invoices.create-manual']);
+        $this->getJson('/api/influencers/codes/actives')->assertOk()
+            ->assertExactJson([
+                'message' => __('influencers::messages.active_codes_fetched'),
+                'data' => [['id' => $this->code->id, 'code' => 'ANANAV', 'influencer_alias' => 'ana', 'campaign_name' => 'Navidad']],
+            ]);
+
+        $this->actingWith(['influencers.codes.send']);
+        $this->getJson('/api/influencers/codes/actives')->assertStatus(403);
+    }
+
+    /** The selector is gated by influencer-codes (package tests replace the feature middleware, so check the route). */
+    public function test_actives_route_requires_influencer_codes_feature(): void
+    {
+        $route = collect(app('router')->getRoutes()->getRoutes())->first(fn ($r) => $r->uri() === 'api/influencers/codes/actives');
+        $middleware = $route->gatherMiddleware();
+
+        $this->assertContains('tenant.has.feature:influencer-codes', $middleware);
+        $this->assertNotContains('tenant.has.feature:manage-influencers', $middleware);
+    }
+
     /** REQ-009 selector: only usable codes (code, influencer and campaign active). */
     public function test_actives_lists_only_usable_codes(): void
     {

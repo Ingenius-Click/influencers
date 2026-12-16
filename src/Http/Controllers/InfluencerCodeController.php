@@ -103,7 +103,7 @@ class InfluencerCodeController extends Controller
      */
     public function actives(CampaignStatusResolver $statuses): JsonResponse
     {
-        $this->authorizeForUser(AuthHelper::getUser(), 'viewAny', Influencer::class);
+        $this->authorizeForUser(AuthHelper::getUser(), 'selectCode', Influencer::class);
 
         $codes = InfluencerCode::query()
             ->with(['influencer:id,alias', 'campaign'])
