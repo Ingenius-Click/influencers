@@ -187,6 +187,18 @@ class StorefrontInfluencerTest extends TestCase
         $this->assertSame(8000, $this->detailInfluencer('ANANAV')['price']);
     }
 
+    /** Over the shared limit the resolve answers the neutral 404 even for a valid code. */
+    public function test_resolve_respects_shared_limit(): void
+    {
+        $this->exhaustWithInvalidHeaders();
+
+        $this->withServerVariables(['REMOTE_ADDR' => '10.0.0.1'])->getJson('/api/shop/influencer-codes/ANANAV')
+            ->assertStatus(404)->assertJsonPath('message', __('influencers::messages.code.not_found'));
+
+        $this->travel(61)->seconds();
+        $this->withServerVariables(['REMOTE_ADDR' => '10.0.0.1'])->getJson('/api/shop/influencer-codes/ANANAV')->assertOk();
+    }
+
     /** Failed resolves share the counter with the header. */
     public function test_invalid_resolves_count_for_the_header_limit(): void
     {

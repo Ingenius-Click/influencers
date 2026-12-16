@@ -19,6 +19,11 @@ class ShopInfluencerCodeController extends Controller
 {
     public function show(Request $request, string $code, CampaignEligibilityService $eligibility, InvalidCodeLimiter $limiter): JsonResponse
     {
+        // Over the shared invalid-code limit (header + resolve): same neutral 404, no DB lookup.
+        if ($limiter->tooManyAttempts($request)) {
+            return Response::api(message: __('influencers::messages.code.not_found'), code: 404);
+        }
+
         $model = InfluencerCode::query()
             ->with(['campaign', 'influencer'])
             ->where('code', InfluencerContext::normalize($code))
