@@ -3,6 +3,7 @@
 namespace Ingenius\Influencers\Http\Requests;
 
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Validation\Rule;
 use Illuminate\Support\Facades\Gate;
 use Ingenius\Auth\Helpers\AuthHelper;
 use Ingenius\Influencers\Models\Influencer;
@@ -18,7 +19,12 @@ class SuggestCodeRequest extends FormRequest
     {
         return [
             'alias' => ['required', 'string', 'max:255'],
-            'campaign_id' => ['required', 'integer', 'exists:discount_campaigns,id'],
+            'campaign_id' => ['required', 'integer', Rule::exists('discount_campaigns', 'id')->where('requires_influencer_code', true)],
         ];
+    }
+
+    public function messages(): array
+    {
+        return ['campaign_id.exists' => __('influencers::messages.campaign.not_influencer')];
     }
 }

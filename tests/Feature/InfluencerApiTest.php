@@ -196,4 +196,32 @@ class InfluencerApiTest extends TestCase
         $this->postJson('/api/influencers', ['name' => 'Ana', 'alias' => 'ana'])
             ->assertStatus(422)->assertJsonValidationErrors('alias');
     }
+
+    public function test_codes_only_for_influencer_campaigns(): void
+    {
+        $normal = $this->makeCampaign(['name' => 'Normal', 'requires_influencer_code' => false]);
+        $influencerCampaign = $this->makeCampaign(['name' => 'Navidad']);
+        $influencer = Influencer::create(['name' => 'Ana', 'alias' => 'ana', 'status' => 'active']);
+        $this->actingWith($this->allPermissions());
+
+        $this->postJson("/api/influencers/{$influencer->id}/codes", ['campaign_id' => $normal->id, 'code' => 'ANANOR'])
+            ->assertStatus(422)->assertJsonValidationErrors(['campaign_id' => __('influencers::messages.campaign.not_influencer')]);
+        $this->getJson("/api/influencers/codes/suggest?alias=ana&campaign_id={$normal->id}")
+            ->assertStatus(422)->assertJsonValidationErrors('campaign_id');
+        $this->postJson('/api/influencers', ['name' => 'Bea', 'alias' => 'bea', 'campaign_id' => $normal->id])
+            ->assertStatus(422)->assertJsonValidationErrors('campaign_id');
+
+        $this->postJson("/api/influencers/{$influencer->id}/codes", ['campaign_id' => $influencerCampaign->id, 'code' => 'ANANAV'])
+            ->assertStatus(201);
+    }
+
+    public function test_code_resource_shows_scheduled_campaign(): void
+    {
+        $future = $this->makeCampaign(['start_date' => now()->addDay(), 'end_date' => now()->addDays(2)]);
+        $influencer = Influencer::create(['name' => 'Ana', 'alias' => 'ana', 'status' => 'active']);
+        $this->actingWith($this->allPermissions());
+
+        $this->postJson("/api/influencers/{$influencer->id}/codes", ['campaign_id' => $future->id, 'code' => 'ANAFUT'])
+            ->assertStatus(201)->assertJsonPath('data.campaign.status', 'scheduled');
+    }
 }

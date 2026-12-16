@@ -7,6 +7,15 @@ return [
         'collision' => 'El código coincide con el nombre o SKU de un producto, una variante o una categoría.',
         'campaign_taken' => 'Este influencer ya tiene un código para esa campaña.',
     ],
+    'campaign' => [
+        'not_influencer' => 'La campaña no es de influencer.',
+        'status' => [
+            'active' => 'Activa',
+            'paused' => 'Pausada',
+            'scheduled' => 'Programada',
+            'finished' => 'Finalizada',
+        ],
+    ],
     'influencers_fetched' => 'Influencers obtenidos',
     'influencer_fetched' => 'Influencer obtenido',
     'influencer_created' => 'Influencer creado',

@@ -30,7 +30,12 @@ class StoreInfluencerRequest extends FormRequest
             'social_network' => ['nullable', 'string', 'max:255'],
             'email' => ['nullable', 'email', 'max:255'],
             'status' => ['sometimes', Rule::in(['active', 'inactive'])],
-            'campaign_id' => ['nullable', 'integer', 'exists:discount_campaigns,id'],
+            'campaign_id' => ['nullable', 'integer', Rule::exists('discount_campaigns', 'id')->where('requires_influencer_code', true)],
         ];
+    }
+
+    public function messages(): array
+    {
+        return ['campaign_id.exists' => __('influencers::messages.campaign.not_influencer')];
     }
 }

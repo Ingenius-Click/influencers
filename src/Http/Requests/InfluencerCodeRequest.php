@@ -25,7 +25,7 @@ class InfluencerCodeRequest extends FormRequest
 
         return [
             'campaign_id' => $creating ? [
-                'required', 'integer', 'exists:discount_campaigns,id',
+                'required', 'integer', Rule::exists('discount_campaigns', 'id')->where('requires_influencer_code', true),
                 Rule::unique('influencer_codes', 'campaign_id')->where('influencer_id', $influencer?->id),
             ] : ['prohibited'],
             'code' => [
@@ -42,6 +42,6 @@ class InfluencerCodeRequest extends FormRequest
 
     public function messages(): array
     {
-        return ['campaign_id.unique' => __('influencers::messages.code.campaign_taken')];
+        return ['campaign_id.exists' => __('influencers::messages.campaign.not_influencer'), 'campaign_id.unique' => __('influencers::messages.code.campaign_taken')];
     }
 }
