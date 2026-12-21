@@ -12,22 +12,16 @@
     ],
     "require": {
         "php": "^8.2",
-        "ingenius/core": "*",
-        "ingenius/discounts": "^1.0.0",
-        "ingenius/orders": "^1.0.0",
-        "ingenius/products": "*",
+        "ingenius/core": "^1.13.0",
+        "ingenius/discounts": "^1.5.0",
+        "ingenius/orders": "^1.10.0",
+        "ingenius/products": "^1.6.0",
         "openspout/openspout": "^4.0"
     },
     "require-dev": {
         "orchestra/testbench": "^10.0",
         "phpunit/phpunit": "^11.0"
     },
-    "repositories": [
-        { "type": "path", "url": "../core" },
-        { "type": "path", "url": "../discounts" },
-        { "type": "path", "url": "../orders" },
-        { "type": "path", "url": "../products" }
-    ],
     "autoload": {
         "psr-4": {
             "Ingenius\\Influencers\\": "src/"
