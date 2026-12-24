@@ -269,6 +269,49 @@ class CartOrderFlowTest extends TestCase
         $this->assertSame(8000, (int) $attribution->discount_total_cents);
     }
 
+    /** Percentage + cap, within the cap: qty 2, cap 2, 40% → 12000; attributed with 2 units. */
+    public function test_percentage_with_cap_is_attributed(): void
+    {
+        $this->campaign->update(['discount_type' => 'percentage', 'discount_value' => 40, 'max_units_per_order' => 2]);
+        $this->addToCart(2);
+
+        $this->placeOrder()->assertOk();
+
+        $this->assertSame(12000, (int) Order::query()->value('total_amount'));
+        $attribution = InfluencerOrderAttribution::query()->firstOrFail();
+        $this->assertSame(2, (int) $attribution->units);
+        $this->assertSame(8000, (int) $attribution->discount_total_cents);
+    }
+
+    /** Percentage + cap over the cap: qty 3, cap 2, 40% → 2×6000 + 10000 = 22000; 2 units attributed. */
+    public function test_percentage_cap_limits_discounted_units(): void
+    {
+        $this->campaign->update(['discount_type' => 'percentage', 'discount_value' => 40, 'max_units_per_order' => 2]);
+        $this->addToCart(3);
+
+        $this->assertSame(22000, (int) round($this->cartCall('GET', '/api/cart')->assertOk()->json('data.total')));
+        $this->placeOrder()->assertOk();
+
+        $this->assertSame(22000, (int) Order::query()->value('total_amount'));
+        $attribution = InfluencerOrderAttribution::query()->firstOrFail();
+        $this->assertSame(2, (int) $attribution->units);
+        $this->assertSame(8000, (int) $attribution->discount_total_cents);
+    }
+
+    /** Fixed amount + cap over the cap: qty 3, cap 2, 1500 off per unit → 30000 - 3000 = 27000; 2 units attributed. */
+    public function test_fixed_amount_cap_limits_discounted_units(): void
+    {
+        $this->campaign->update(['discount_type' => 'fixed_amount', 'discount_value' => 1500, 'max_units_per_order' => 2]);
+        $this->addToCart(3);
+
+        $this->placeOrder()->assertOk();
+
+        $this->assertSame(27000, (int) Order::query()->value('total_amount'));
+        $attribution = InfluencerOrderAttribution::query()->firstOrFail();
+        $this->assertSame(2, (int) $attribution->units);
+        $this->assertSame(3000, (int) $attribution->discount_total_cents);
+    }
+
     /** P1 within the cap: qty 2, cap 2 → 12000. */
     public function test_quantity_within_cap_pays_promo_for_all_units(): void
     {

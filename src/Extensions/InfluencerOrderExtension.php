@@ -71,7 +71,8 @@ class InfluencerOrderExtension extends BaseOrderExtension
         $campaignId = (int) $codeModel->campaign_id;
         [$units, $discountTotal] = $this->appliedByCampaign($context['discounts'] ?? [], $campaignId);
 
-        if ($units === 0) {
+        // Not attributed only when the influencer campaign gave nothing to this order.
+        if ($units === 0 && $discountTotal === 0) {
             return [];
         }
 
@@ -108,7 +109,7 @@ class InfluencerOrderExtension extends BaseOrderExtension
             }
             $total += (int) ($discount['amount_saved'] ?? 0);
             foreach ($discount['affected_items'] ?? [] as $item) {
-                $units += (int) ($item['discounted_units'] ?? 0);
+                $units += (int) ($item['discounted_units'] ?? $item['quantity'] ?? 0);
             }
         }
 
