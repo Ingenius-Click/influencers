@@ -25,7 +25,7 @@ class InfluencerCodeRequest extends FormRequest
 
         return [
             'campaign_id' => $creating ? [
-                'required', 'integer', Rule::exists('discount_campaigns', 'id')->where('requires_influencer_code', true),
+                'required', 'integer', Rule::exists('discount_campaigns', 'id')->where('requires_influencer_code', true)->whereNull('deleted_at'),
                 Rule::unique('influencer_codes', 'campaign_id')->where('influencer_id', $influencer?->id),
             ] : ['prohibited'],
             'code' => [

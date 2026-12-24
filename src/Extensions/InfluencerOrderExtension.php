@@ -212,8 +212,8 @@ class InfluencerOrderExtension extends BaseOrderExtension
         if ($attribution) {
             $orderArray['influencer'] = [
                 'code' => $attribution->code,
-                'influencer_alias' => $attribution->influencer?->alias,
-                'campaign_name' => $attribution->campaign?->name,
+                'influencer_alias' => $attribution->influencer_alias ?? $attribution->influencer?->alias,
+                'campaign_name' => $attribution->campaign_name ?? $attribution->campaign?->name,
             ];
         }
 

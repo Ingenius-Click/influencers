@@ -35,7 +35,8 @@ class InfluencerReportService
         $known = array_merge(...array_values(self::BUCKETS));
         $selects = [
             'a.influencer_id', 'i.alias as influencer_alias', 'i.name as influencer_name',
-            'a.campaign_id', 'c.name as campaign_name', 'o.current_base_currency as currency',
+            'a.campaign_id', 'COALESCE(MAX(a.campaign_name), c.name) as campaign_name',
+            '(c.deleted_at IS NOT NULL) as campaign_deleted', 'o.current_base_currency as currency',
         ];
         $bindings = [];
 
@@ -61,7 +62,7 @@ class InfluencerReportService
             ->leftJoin('discount_campaigns as c', 'c.id', '=', 'a.campaign_id')
             ->selectRaw(implode(', ', $selects), $bindings)
             ->whereBetween('o.created_at', [$from->copy()->startOfDay(), $to->copy()->endOfDay()])
-            ->groupBy('a.influencer_id', 'i.alias', 'i.name', 'a.campaign_id', 'c.name', 'o.current_base_currency')
+            ->groupBy('a.influencer_id', 'i.alias', 'i.name', 'a.campaign_id', 'c.name', 'c.deleted_at', 'o.current_base_currency')
             ->orderBy('i.alias')
             ->orderBy('a.campaign_id')
             ->get()
@@ -72,6 +73,8 @@ class InfluencerReportService
                         $row[$key] = (int) $value;
                     }
                 }
+
+                $row['campaign_deleted'] = (bool) $row['campaign_deleted'];
 
                 return $row;
             });

@@ -2,7 +2,10 @@
 
 namespace Ingenius\Influencers\Providers;
 
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
+use Ingenius\Discounts\Models\DiscountCampaign;
+use Ingenius\Influencers\Models\InfluencerCode;
 use Illuminate\Support\ServiceProvider;
 use Ingenius\Core\Services\EventRegistryService;
 use Ingenius\Core\Services\FeatureManager;
@@ -159,6 +162,16 @@ class InfluencersServiceProvider extends ServiceProvider
         }
 
         Gate::policy(Influencer::class, InfluencerPolicy::class);
+
+        // Borrado lógico de una campaña: sus códigos dejan de dar precio y se vacían los carritos
+        // que la usaban. Atribuciones y códigos se conservan para el historial.
+        DiscountCampaign::deleted(function (DiscountCampaign $campaign) {
+            if ($campaign->isForceDeleting()) {
+                return;
+            }
+            InfluencerCode::where('campaign_id', $campaign->id)->update(['status' => 'inactive']);
+            DB::table('influencer_cart_codes')->where('campaign_id', $campaign->id)->delete();
+        });
 
         // Load views
         $this->loadViewsFrom(__DIR__.'/../../resources/views', 'influencers');

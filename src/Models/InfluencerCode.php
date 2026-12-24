@@ -26,6 +26,8 @@ class InfluencerCode extends Model
 
     public function campaign(): BelongsTo
     {
-        return $this->belongsTo(DiscountCampaign::class, 'campaign_id');
+        // Incluye campañas eliminadas para mostrar el código en el historial; la elegibilidad
+        // las rechaza por su estado (CampaignStatusResolver::DELETED).
+        return $this->belongsTo(DiscountCampaign::class, 'campaign_id')->withTrashed();
     }
 }

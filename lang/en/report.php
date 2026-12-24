@@ -22,4 +22,5 @@ return [
         'total_units' => 'Total (units)',
         'total_amount_cents' => 'Total · Attributed orders amount',
     ],
+    'deleted_campaign' => ':name (deleted)',
 ];

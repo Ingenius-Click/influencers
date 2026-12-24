@@ -12,7 +12,7 @@ class InfluencerOrderAttribution extends Model
     public const UPDATED_AT = null;
 
     protected $fillable = [
-        'order_id', 'influencer_id', 'influencer_code_id', 'code', 'campaign_id', 'units', 'discount_total_cents', 'is_manual',
+        'order_id', 'influencer_id', 'influencer_alias', 'influencer_code_id', 'code', 'campaign_id', 'campaign_name', 'units', 'discount_total_cents', 'is_manual',
     ];
 
     protected $casts = [
@@ -20,6 +20,15 @@ class InfluencerOrderAttribution extends Model
         'discount_total_cents' => 'integer',
         'is_manual' => 'boolean',
     ];
+
+    /** Copia campaign_name e influencer_alias al crear: el historial no depende de la campaña viva. */
+    protected static function booted(): void
+    {
+        static::creating(function (self $attribution) {
+            $attribution->campaign_name ??= DiscountCampaign::withTrashed()->whereKey($attribution->campaign_id)->value('name');
+            $attribution->influencer_alias ??= Influencer::withTrashed()->whereKey($attribution->influencer_id)->value('alias');
+        });
+    }
 
     public function influencer(): BelongsTo
     {
@@ -33,6 +42,7 @@ class InfluencerOrderAttribution extends Model
 
     public function campaign(): BelongsTo
     {
-        return $this->belongsTo(DiscountCampaign::class, 'campaign_id');
+        // Incluye campañas eliminadas (borrado lógico): es historial.
+        return $this->belongsTo(DiscountCampaign::class, 'campaign_id')->withTrashed();
     }
 }

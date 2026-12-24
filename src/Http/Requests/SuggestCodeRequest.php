@@ -19,7 +19,7 @@ class SuggestCodeRequest extends FormRequest
     {
         return [
             'alias' => ['required', 'string', 'max:255'],
-            'campaign_id' => ['required', 'integer', Rule::exists('discount_campaigns', 'id')->where('requires_influencer_code', true)],
+            'campaign_id' => ['required', 'integer', Rule::exists('discount_campaigns', 'id')->where('requires_influencer_code', true)->whereNull('deleted_at')],
         ];
     }
 

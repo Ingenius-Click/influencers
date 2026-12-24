@@ -67,6 +67,17 @@ class InfluencerApiTest extends TestCase
         $this->assertDatabaseCount('influencer_codes', 0);
     }
 
+    public function test_store_code_422_on_deleted_campaign(): void
+    {
+        $campaign = $this->makeCampaign();
+        $campaign->delete();
+        $influencer = Influencer::create(['name' => 'Ana', 'alias' => 'ana', 'status' => 'active']);
+        $this->actingWith($this->allPermissions());
+
+        $this->postJson("/api/influencers/{$influencer->id}/codes", ['campaign_id' => $campaign->id, 'code' => 'ANANAV'])
+            ->assertStatus(422)->assertJsonValidationErrors('campaign_id');
+    }
+
     public function test_store_code_422_when_invalid(): void
     {
         $campaign = $this->makeCampaign();

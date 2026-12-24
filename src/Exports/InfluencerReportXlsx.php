@@ -37,6 +37,9 @@ class InfluencerReportXlsx
         $writer->addRow(Row::fromValues(array_map(fn ($c) => __("influencers::report.columns.{$c}"), self::COLUMNS)));
 
         foreach ($rows as $row) {
+            if (! empty($row['campaign_deleted'])) {
+                $row['campaign_name'] = __('influencers::report.deleted_campaign', ['name' => $row['campaign_name'] ?? '']);
+            }
             $writer->addRow(new Row(array_map(fn ($c) => $this->cell($c, $row[$c] ?? null), self::COLUMNS)));
         }
 
