@@ -34,7 +34,7 @@ class InfluencerReportService
     {
         $known = array_merge(...array_values(self::BUCKETS));
         $selects = [
-            'a.influencer_id', 'i.alias as influencer_alias', 'i.name as influencer_name',
+            'a.influencer_id', 'COALESCE(MAX(a.influencer_alias), i.alias) as influencer_alias', 'i.name as influencer_name',
             'a.campaign_id', 'COALESCE(MAX(a.campaign_name), c.name) as campaign_name',
             '(c.deleted_at IS NOT NULL) as campaign_deleted', 'o.current_base_currency as currency',
         ];
